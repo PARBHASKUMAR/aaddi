@@ -1,9 +1,9 @@
-export type GameId = 'color' | 'mines' | 'crash' | 'dice';
-export type NavTab = 'arena' | 'wallet' | 'redeem' | 'history';
+export type GameId = 'color' | 'mines' | 'aviator' | 'vortex' | 'chicken' | 'dice' | 'arrow';
+export type NavTab = 'home' | 'activity' | 'refer' | 'promotion' | 'account';
 
 export interface HistoryRecord {
   id: string;
-  type: 'game' | 'redeem' | 'wallet';
+  type: 'game' | 'referral' | 'promo';
   game: string;
   stake: number;
   multiplier: number;
@@ -13,22 +13,22 @@ export interface HistoryRecord {
   timestamp: string;
 }
 
-export interface WalletTransaction {
+export interface ReferralRecord {
   id: string;
-  kind: 'deposit' | 'withdraw';
-  method: string;
-  amount: number;
-  reference: string;
-  status: 'Completed (Demo)' | 'Pending Verification (Demo)' | 'Cancelled';
-  note: string;
+  inviteeContact: string;
+  status: 'verified';
+  rewardAmount: number;
   timestamp: string;
 }
 
-export interface PlayerSession {
-  mode: 'guest' | 'user';
-  userId: string;
-  email: string | null;
+export interface PlayerProfile {
+  uid: string;
+  mode: 'guest' | 'local';
   displayName: string;
+  contactType: 'phone' | 'email' | null;
+  contactValue: string | null;
+  referralCode: string;
+  joinedAt: string;
 }
 
 export interface ColorRoundRecord {
@@ -41,24 +41,30 @@ export interface ColorRoundRecord {
 
 export interface WalletState {
   balance: number;
-  redeemedCodes: Record<string, string>;
+  level: number;
+  xp: number;
+  totalXp: number;
+  loginStreak: number;
+  lastDailyClaimDate: string | null;
+  mysterySpins: number;
+  promoJoinReferralCode: string | null;
+  usedOneTimeRefCodes: string[];
   history: HistoryRecord[];
-  transactions: WalletTransaction[];
+  referrals: ReferralRecord[];
+  claimedPromos: Record<string, string>;
+  claimedMissions: Record<string, string>;
   soundEnabled: boolean;
   colorRounds: ColorRoundRecord[];
   crashHistory: number[];
-  session: PlayerSession;
+  profile: PlayerProfile | null;
 }
 
-export interface VaultCodeItem {
-  index: number;
-  code: string;
-  amount: number;
-  status: 'used' | 'unused';
-  redeemedAt: string | null;
+export function getXpForNextLevel(level: number): number {
+  const safeLevel = Math.max(1, Math.floor(level));
+  return safeLevel * safeLevel * 120;
 }
 
-export function formatCredits(value: number): string {
+export function formatRupees(value: number): string {
   const num = Number(value || 0);
   const abs = Math.abs(num);
   const formatted = Number.isInteger(abs)

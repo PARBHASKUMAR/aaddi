@@ -1,17 +1,17 @@
 @import "tailwindcss";
 
 @theme {
-  --font-display: "Outfit", system-ui, sans-serif;
-  --font-sans: "Plus Jakarta Sans", system-ui, sans-serif;
+  --font-display: "DM Sans", "Outfit", system-ui, sans-serif;
+  --font-sans: "DM Sans", "Outfit", system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, monospace;
 }
 
 @layer base {
   html {
     font-family: var(--font-sans);
-    background-color: #0b0f17;
-    color: #f8fafc;
-    color-scheme: dark;
+    background-color: #f6f7fb;
+    color: #0f172a;
+    color-scheme: light;
   }
 
   h1,
@@ -27,7 +27,39 @@
   }
 }
 
-/* Custom range slider for Dice & stake controls */
+@keyframes chickenSquash {
+  0% {
+    transform: translateY(-6px) scale(1, 1);
+  }
+  45% {
+    transform: translateY(4px) scale(1.35, 0.52);
+  }
+  100% {
+    transform: translateY(6px) scale(1.28, 0.48);
+  }
+}
+
+@keyframes carRushDown {
+  0% {
+    transform: translateY(-96px);
+  }
+  70% {
+    transform: translateY(58px);
+  }
+  100% {
+    transform: translateY(46px);
+  }
+}
+
+.animate-chicken-squash {
+  animation: chickenSquash 260ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-car-rush {
+  animation: carRushDown 260ms cubic-bezier(0.2, 0.85, 0.3, 1) forwards;
+}
+
+/* Custom range slider for Dice & game thresholds */
 input[type="range"].arena-slider {
   -webkit-appearance: none;
   appearance: none;

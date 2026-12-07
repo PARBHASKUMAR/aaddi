@@ -1,14 +1,14 @@
 import React, { useMemo, useState } from 'react';
-import { Dices, HelpCircle } from 'lucide-react';
+import { Dices } from 'lucide-react';
 import { walletService } from '../../services/walletService.js';
-import { formatCredits } from '../../types/arena';
+import { formatRupees } from '../../types/arena';
 import { cryptoInt } from '../../utils/cryptoRng';
 import { soundFx } from '../../utils/soundFx';
 import { StakeControls } from '../StakeControls';
 
 interface DiceGameProps {
   balance: number;
-  onGoToRedeem?: () => void;
+  onGoToRefer?: () => void;
 }
 
 type RollDirection = 'over' | 'under';
@@ -27,7 +27,7 @@ function rollCryptoDice(): number {
   return cryptoInt(10001) / 100;
 }
 
-export const DiceGame: React.FC<DiceGameProps> = ({ balance, onGoToRedeem }) => {
+export const DiceGame: React.FC<DiceGameProps> = ({ balance, onGoToRefer }) => {
   const [stake, setStake] = useState<string>('100');
   const [target, setTarget] = useState<number>(50);
   const [direction, setDirection] = useState<RollDirection>('over');
@@ -164,8 +164,8 @@ export const DiceGame: React.FC<DiceGameProps> = ({ balance, onGoToRedeem }) => 
           {lastResult && !isRolling && (
             <div className={`text-sm font-semibold ${lastResult.won ? 'text-emerald-300' : 'text-rose-300'}`}>
               {lastResult.won
-                ? `Won +${formatCredits(lastResult.payout)} (${lastResult.multiplier.toFixed(2)}×)`
-                : `Missed target · Lost ${formatCredits(lastResult.stake)}`}
+                ? `Won +${formatRupees(lastResult.payout)} (${lastResult.multiplier.toFixed(2)}×)`
+                : `Missed target · Lost ${formatRupees(lastResult.stake)}`}
             </div>
           )}
         </div>
@@ -231,7 +231,7 @@ export const DiceGame: React.FC<DiceGameProps> = ({ balance, onGoToRedeem }) => 
           <div className="text-right">
             <div className="text-[11px] text-slate-400">Target Payout</div>
             <div className="font-mono tabular-nums text-lg font-bold text-amber-400">
-              {formatCredits(potentialPayout)}
+              {formatRupees(potentialPayout)}
             </div>
           </div>
         </div>
@@ -275,7 +275,7 @@ export const DiceGame: React.FC<DiceGameProps> = ({ balance, onGoToRedeem }) => 
             balance={balance}
             disabled={isRolling}
             error={stakeError}
-            onGoToRedeem={onGoToRedeem}
+            onGoToRefer={onGoToRefer}
           />
 
           <button
@@ -287,22 +287,6 @@ export const DiceGame: React.FC<DiceGameProps> = ({ balance, onGoToRedeem }) => 
             <Dices className="w-4 h-4" aria-hidden="true" />
             <span>{isRolling ? 'Rolling...' : `Roll Dice (${multiplier.toFixed(2)}×)`}</span>
           </button>
-        </div>
-
-        <div className="bg-[#121826] border border-white/10 rounded-2xl p-5 space-y-2.5">
-          <div className="flex items-center gap-2 text-sm font-semibold text-slate-200">
-            <HelpCircle className="w-4 h-4 text-emerald-400" aria-hidden="true" />
-            <span>Dice Payout Formula</span>
-          </div>
-          <p className="text-xs text-slate-400 leading-relaxed">
-            Rolls draw uniformly from 0.00 to 100.00 via <span className="font-mono text-slate-200">crypto.getRandomValues()</span>. Payout scales dynamically with your chosen target:
-          </p>
-          <div className="rounded-lg bg-[#0B0F17] border border-white/10 px-3 py-2 font-mono text-[11px] text-emerald-300">
-            Multiplier = 98 ÷ WinChance(%)
-          </div>
-          <p className="text-xs text-slate-500">
-            For example, Roll Over 50 gives a 50% win chance and a 1.96× multiplier; Roll Under 10 gives 10% and 9.80×.
-          </p>
         </div>
       </div>
     </div>

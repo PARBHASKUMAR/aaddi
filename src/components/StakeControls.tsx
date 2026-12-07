@@ -1,5 +1,5 @@
 import React from 'react';
-import { formatCredits } from '../types/arena';
+import { formatRupees } from '../types/arena';
 import { soundFx } from '../utils/soundFx';
 
 interface StakeControlsProps {
@@ -9,10 +9,12 @@ interface StakeControlsProps {
   disabled?: boolean;
   minStake?: number;
   error?: string | null;
-  onGoToRedeem?: () => void;
+  onGoToRefer?: () => void;
+  inputId?: string;
+  compact?: boolean;
 }
 
-const PRESETS = [100, 500, 1000, 2500];
+const PRESETS = [50, 100, 500, 1000];
 
 export const StakeControls: React.FC<StakeControlsProps> = ({
   stake,
@@ -21,7 +23,9 @@ export const StakeControls: React.FC<StakeControlsProps> = ({
   disabled = false,
   minStake = 10,
   error,
-  onGoToRedeem,
+  onGoToRefer,
+  inputId = 'stake-input',
+  compact = false,
 }) => {
   const numericStake = Number(stake) || 0;
 
@@ -32,20 +36,20 @@ export const StakeControls: React.FC<StakeControlsProps> = ({
   };
 
   return (
-    <div className="space-y-3">
+    <div className={compact ? 'space-y-2.5' : 'space-y-3'}>
       <div className="flex items-center justify-between text-xs text-slate-400">
-        <label htmlFor="stake-input" className="font-medium text-slate-300">
-          Stake Amount (₹)
+        <label htmlFor={inputId} className="font-medium text-slate-300">
+          Stake Amount
         </label>
         <span className="tabular-nums font-mono">
-          Avail: {formatCredits(balance)}
+          Avail: {formatRupees(balance)}
         </span>
       </div>
 
       <div className="flex items-stretch gap-2">
         <div className="relative flex-1">
           <input
-            id="stake-input"
+            id={inputId}
             type="number"
             inputMode="numeric"
             min={minStake}
@@ -98,24 +102,24 @@ export const StakeControls: React.FC<StakeControlsProps> = ({
                 : 'bg-[#0B0F17] border-white/10 text-slate-300 hover:border-white/25'
             } disabled:opacity-40`}
           >
-            ₹{preset.toLocaleString('en-IN')}
+            {formatRupees(preset)}
           </button>
         ))}
       </div>
 
       {balance < minStake && (
-        <div className="rounded-xl bg-amber-500/10 border border-amber-500/30 px-3 py-2.5 flex items-center justify-between gap-2 text-xs text-amber-200">
-          <span>Balance too low ({formatCredits(balance)}) — redeem a code for +₹10,000.</span>
-          {onGoToRedeem && (
+        <div className="rounded-xl bg-amber-500/10 border border-amber-500/30 px-3 py-2 flex items-center justify-between gap-2 text-xs text-amber-200">
+          <span>Low balance ({formatRupees(balance)})</span>
+          {onGoToRefer && (
             <button
               type="button"
               onClick={() => {
                 soundFx.click();
-                onGoToRedeem();
+                onGoToRefer();
               }}
               className="font-semibold text-emerald-300 hover:text-emerald-200 whitespace-nowrap shrink-0 cursor-pointer underline underline-offset-2"
             >
-              Redeem Code
+              Refer &amp; Earn
             </button>
           )}
         </div>

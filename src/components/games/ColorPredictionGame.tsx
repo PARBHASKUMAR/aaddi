@@ -1,8 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Clock, HelpCircle, ShieldCheck } from 'lucide-react';
+import { Clock } from 'lucide-react';
 import { appConfig } from '../../config/appConfig.js';
 import { walletService } from '../../services/walletService.js';
-import { ColorRoundRecord, formatCredits } from '../../types/arena';
+import { ColorRoundRecord, formatRupees } from '../../types/arena';
 import { cryptoInt } from '../../utils/cryptoRng';
 import { soundFx } from '../../utils/soundFx';
 import { StakeControls } from '../StakeControls';
@@ -11,7 +11,7 @@ interface ColorPredictionGameProps {
   balance: number;
   recentRounds: ColorRoundRecord[];
   isActive: boolean;
-  onGoToRedeem?: () => void;
+  onGoToRefer?: () => void;
 }
 
 type SelectionType =
@@ -109,7 +109,7 @@ export const ColorPredictionGame: React.FC<ColorPredictionGameProps> = ({
   balance,
   recentRounds,
   isActive,
-  onGoToRedeem,
+  onGoToRefer,
 }) => {
   const duration = appConfig.colorRoundDurationSec;
   const lockWindow = appConfig.colorLockWindowSec;
@@ -359,8 +359,8 @@ export const ColorPredictionGame: React.FC<ColorPredictionGameProps> = ({
                   }`}
                 >
                   {lastOutcome.totalPayout > 0
-                    ? `+${formatCredits(lastOutcome.totalPayout)}`
-                    : `-${formatCredits(lastOutcome.totalStaked)}`}
+                    ? `+${formatRupees(lastOutcome.totalPayout)}`
+                    : `-${formatRupees(lastOutcome.totalStaked)}`}
                 </div>
               </div>
             ) : (
@@ -487,7 +487,7 @@ export const ColorPredictionGame: React.FC<ColorPredictionGameProps> = ({
             balance={balance}
             disabled={phase !== 'OPEN' || isSubmitting}
             error={stakeError}
-            onGoToRedeem={onGoToRedeem}
+            onGoToRefer={onGoToRefer}
           />
 
           <button
@@ -497,7 +497,7 @@ export const ColorPredictionGame: React.FC<ColorPredictionGameProps> = ({
             className="w-full h-12 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-sm transition-colors active:scale-[0.99] disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
           >
             {phase === 'OPEN'
-              ? `Submit Entry (${formatCredits(Number(stake) || 0)})`
+              ? `Submit Entry (${formatRupees(Number(stake) || 0)})`
               : phase === 'LOCKED'
               ? `Locked (${secondsLeft}s)`
               : 'Settling Round...'}
@@ -510,7 +510,7 @@ export const ColorPredictionGame: React.FC<ColorPredictionGameProps> = ({
             </div>
             {entries.length === 0 ? (
               <p className="text-xs text-slate-500 py-2">
-                No active entries for Round {currentRoundId}. Choose a color, number, or size and submit before the 5s lock.
+                No active entries for Round {currentRoundId}.
               </p>
             ) : (
               <ul className="space-y-2 max-h-40 overflow-y-auto">
@@ -521,29 +521,12 @@ export const ColorPredictionGame: React.FC<ColorPredictionGameProps> = ({
                   >
                     <span className="font-medium text-slate-200">{item.selection.label}</span>
                     <span className="font-mono tabular-nums text-emerald-400">
-                      {formatCredits(item.stake)}
+                      {formatRupees(item.stake)}
                     </span>
                   </li>
                 ))}
               </ul>
             )}
-          </div>
-        </div>
-
-        <div className="bg-[#121826] border border-white/10 rounded-2xl p-5 space-y-3">
-          <div className="flex items-center gap-2 text-sm font-semibold text-slate-200">
-            <HelpCircle className="w-4 h-4 text-emerald-400" aria-hidden="true" />
-            <span>Rules & Payout Math</span>
-          </div>
-          <ul className="space-y-1.5 text-xs text-slate-400 leading-relaxed">
-            <li>• Every 30s round draws an unbiased integer 0–9 via <span className="font-mono text-slate-300">crypto.getRandomValues()</span>.</li>
-            <li>• <strong className="text-slate-200">Green (1, 3, 7, 9)</strong> pays 2× · <strong className="text-slate-200">Red (2, 4, 6, 8)</strong> pays 2×.</li>
-            <li>• <strong className="text-slate-200">Violet (0 or 5)</strong> pays 4.5×. If 0 lands, Red pays 1.5×; if 5 lands, Green pays 1.5×.</li>
-            <li>• <strong className="text-slate-200">Exact Number (0–9)</strong> pays 9× · <strong className="text-slate-200">Big (5–9) / Small (0–4)</strong> pays 2×.</li>
-          </ul>
-          <div className="flex items-center gap-1.5 text-[11px] text-slate-500 pt-1">
-            <ShieldCheck className="w-3.5 h-3.5 text-emerald-500/80" aria-hidden="true" />
-            <span>Entries lock cleanly during the final 5 seconds to prevent late submissions.</span>
           </div>
         </div>
       </div>

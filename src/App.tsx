@@ -1,45 +1,48 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
-  Bomb,
-  Dices,
-  Gamepad2,
+  ArrowLeft,
+  Award,
+  Gift,
   History,
-  Lock,
-  Palette,
-  Rocket,
-  Ticket,
+  Home,
+  Sparkles,
+  Trophy,
   User,
   Volume2,
   VolumeX,
-  Wallet,
 } from 'lucide-react';
 import { appConfig } from './config/appConfig.js';
 import { walletService } from './services/walletService.js';
-import { GameId, NavTab, WalletState, formatCredits } from './types/arena';
+import { GameId, NavTab, WalletState, formatRupees } from './types/arena';
 import { soundFx } from './utils/soundFx';
+import { LoginScreen } from './components/LoginScreen';
+import { LobbyView } from './components/LobbyView';
+import { ReferEarnView } from './components/ReferEarnView';
+import { PromotionView } from './components/PromotionView';
+import { ActivityView } from './components/ActivityView';
+import { AccountView } from './components/AccountView';
 import { ColorPredictionGame } from './components/games/ColorPredictionGame';
 import { MinesGame } from './components/games/MinesGame';
 import { CrashGame } from './components/games/CrashGame';
 import { DiceGame } from './components/games/DiceGame';
-import { WalletCashierView } from './components/WalletCashierView';
-import { RedeemView } from './components/RedeemView';
-import { HistoryView } from './components/HistoryView';
-import { CodeVaultModal } from './components/CodeVaultModal';
-import { AuthModal } from './components/AuthModal';
+import { VortexGame } from './components/games/VortexGame';
+import { ChickenRoadGame } from './components/games/ChickenRoadGame';
+import { ArrowTargetGame } from './components/games/ArrowTargetGame';
 
-const GAMES: { id: GameId; label: string; summary: string; icon: React.ComponentType<{ className?: string }> }[] = [
-  { id: 'color', label: 'Color Prediction', summary: '30s Round · Colors & 0–9', icon: Palette },
-  { id: 'mines', label: 'Mines', summary: '5×5 Grid · 1–24 Mines', icon: Bomb },
-  { id: 'crash', label: 'Crash', summary: '30s Sync Loop · Auto Cash-Out', icon: Rocket },
-  { id: 'dice', label: 'Dice Over/Under', summary: 'Target Slider · 5–95', icon: Dices },
-];
+const GAME_TITLES: Record<GameId, { title: string; subtitle: string }> = {
+  aviator: { title: 'Sky Aviator', subtitle: '12s Bet Loop · Up to 500×' },
+  chicken: { title: 'Chicken Road', subtitle: 'Single-Line Camera Highway · 4 Tiers' },
+  vortex: { title: 'Vortex Wheel', subtitle: '3 Rings · Cash Out, Snail & Skull' },
+  color: { title: 'Color Prediction', subtitle: '30s Fast Draw · Green, Violet, Red & 0–9' },
+  mines: { title: 'Mines 5×5', subtitle: 'Uncover Gems · Custom 1–24 Mines' },
+  dice: { title: 'Dice Over/Under', subtitle: 'Threshold Slider 5–95 · Instant Roll' },
+  arrow: { title: 'Arrow Target', subtitle: 'Physics Bow & Wind · Partial Ring Returns' },
+};
 
 export default function App() {
   const [wallet, setWallet] = useState<WalletState>(() => walletService.getState() as WalletState);
-  const [activeTab, setActiveTab] = useState<NavTab>('arena');
-  const [activeGame, setActiveGame] = useState<GameId>('color');
-  const [vaultOpen, setVaultOpen] = useState(false);
-  const [authOpen, setAuthOpen] = useState(false);
+  const [activeTab, setActiveTab] = useState<NavTab>('home');
+  const [activeGame, setActiveGame] = useState<GameId | null>(null);
 
   useEffect(() => {
     soundFx.setEnabled(wallet.soundEnabled);
@@ -50,7 +53,6 @@ export default function App() {
     return unsub;
   }, [wallet.soundEnabled]);
 
-  // Immediately stop all audio when switching browser tabs, minimizing, or leaving the page
   useEffect(() => {
     const handleVisibilityOrExit = () => {
       if (typeof document !== 'undefined' && document.hidden) {
@@ -76,21 +78,21 @@ export default function App() {
   const switchTab = useCallback((nextTab: NavTab) => {
     soundFx.stopAll();
     setActiveTab(nextTab);
+    if (nextTab !== 'home') {
+      setActiveGame(null);
+    }
   }, []);
 
-  const switchGame = useCallback((nextGame: GameId) => {
+  const openGame = useCallback((gameId: GameId) => {
     soundFx.stopAll();
-    setActiveGame(nextGame);
+    setActiveTab('home');
+    setActiveGame(gameId);
   }, []);
 
-  const openVault = useCallback(() => {
+  const backToLobby = useCallback(() => {
     soundFx.stopAll();
-    setVaultOpen(true);
-  }, []);
-
-  const openAuth = useCallback(() => {
-    soundFx.stopAll();
-    setAuthOpen(true);
+    setActiveTab('home');
+    setActiveGame(null);
   }, []);
 
   const handleToggleSound = () => {
@@ -104,120 +106,88 @@ export default function App() {
     }
   };
 
-  return (
-    <div className="min-h-screen flex flex-col bg-[#0B0F17] text-[#F8FAFC] pb-16 md:pb-0">
-      {/* Top Navigation Bar (Clean 3-Zone Contract) */}
-      <header className="sticky top-0 z-30 h-14 sm:h-16 bg-[#0B0F17]/90 backdrop-blur-md border-b border-white/10">
-        <div className="max-w-7xl mx-auto h-full px-4 sm:px-6 flex items-center justify-between gap-8">
-          {/* Zone 1: Single-line brand wordmark */}
-          <a
-            href="#arena"
-            onClick={(e) => {
-              e.preventDefault();
-              switchTab('arena');
-            }}
-            className="font-display text-lg sm:text-xl font-bold tracking-tight text-slate-100 whitespace-nowrap shrink-0"
-          >
-            {appConfig.appName}
-          </a>
+  if (!wallet.profile) {
+    return (
+      <LoginScreen
+        onEntered={() => {
+          setActiveTab('home');
+          setActiveGame(null);
+        }}
+      />
+    );
+  }
 
-          {/* Zone 2: Clean single-line navigation links */}
-          <nav aria-label="Primary" className="hidden md:flex items-center gap-6 text-sm font-medium">
-            <button
-              type="button"
-              onClick={() => switchTab('arena')}
-              className={`py-1 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                activeTab === 'arena'
-                  ? 'text-emerald-400 border-b-2 border-emerald-400'
-                  : 'text-slate-300 hover:text-white'
-              }`}
-            >
-              Arena
-            </button>
-            <button
-              type="button"
-              onClick={() => switchTab('wallet')}
-              className={`py-1 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                activeTab === 'wallet'
-                  ? 'text-emerald-400 border-b-2 border-emerald-400'
-                  : 'text-slate-300 hover:text-white'
-              }`}
-            >
-              Deposit & Withdraw
-            </button>
-            <button
-              type="button"
-              onClick={() => switchTab('redeem')}
-              className={`py-1 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                activeTab === 'redeem'
-                  ? 'text-emerald-400 border-b-2 border-emerald-400'
-                  : 'text-slate-300 hover:text-white'
-              }`}
-            >
-              Redeem
-            </button>
-            <button
-              type="button"
-              onClick={() => switchTab('history')}
-              className={`py-1 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                activeTab === 'history'
-                  ? 'text-emerald-400 border-b-2 border-emerald-400'
-                  : 'text-slate-300 hover:text-white'
-              }`}
-            >
-              History
-            </button>
-            <button
-              type="button"
-              onClick={openVault}
-              className="py-1 text-slate-300 hover:text-white whitespace-nowrap shrink-0 transition-colors cursor-pointer"
-            >
-              Code Vault
-            </button>
+  const profile = wallet.profile;
+  const dailyStatus = walletService.getDailyLoginStatus();
+
+  return (
+    <div className="min-h-screen flex flex-col bg-[#F6F7FB] text-[#0F172A] pb-20 md:pb-0">
+      {/* Light Coral Top Header */}
+      <header className="sticky top-0 z-30 h-15 sm:h-16 bg-white/95 backdrop-blur-md border-b border-slate-200">
+        <div className="max-w-7xl mx-auto h-full px-4 sm:px-6 flex items-center justify-between gap-4">
+          {/* Brand Wordmark */}
+          <button
+            type="button"
+            onClick={backToLobby}
+            className="flex items-center gap-2.5 text-left cursor-pointer shrink-0"
+          >
+            <span className="w-8 h-8 rounded-xl bg-gradient-to-br from-[#F25C54] to-[#FB7185] flex items-center justify-center text-white shadow-xs">
+              <Sparkles className="w-4 h-4" aria-hidden="true" />
+            </span>
+            <span className="font-display text-lg font-extrabold tracking-tight text-slate-900 whitespace-nowrap">
+              {appConfig.appName}
+            </span>
+          </button>
+
+          {/* Desktop Navigation */}
+          <nav aria-label="Primary Navigation" className="hidden md:flex items-center gap-6 text-sm font-semibold">
+            {(
+              [
+                { id: 'home', label: 'Home' },
+                { id: 'activity', label: 'Activity' },
+                { id: 'refer', label: 'Refer & Earn' },
+                { id: 'promotion', label: 'Promotion' },
+                { id: 'account', label: 'Account' },
+              ] as const
+            ).map((item) => {
+              const selected = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => (item.id === 'home' ? backToLobby() : switchTab(item.id))}
+                  className={`py-1.5 whitespace-nowrap shrink-0 border-b-2 transition-colors cursor-pointer ${
+                    selected
+                      ? 'border-[#F25C54] text-[#F25C54]'
+                      : 'border-transparent text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {item.label}
+                </button>
+              );
+            })}
           </nav>
 
-          {/* Zone 3: Demo Balance Readout in ₹ */}
-          <div className="flex items-center gap-3 shrink-0">
-            <div className="text-right leading-tight">
-              <div className="font-mono tabular-nums text-sm sm:text-base font-bold text-emerald-400 whitespace-nowrap">
-                {formatCredits(wallet.balance)} <span className="text-slate-300 font-medium text-xs">Demo</span>
-              </div>
-              <div className="hidden lg:block text-[11px] text-slate-400 whitespace-nowrap">
-                {appConfig.disclaimerText}
-              </div>
-            </div>
-          </div>
-        </div>
-      </header>
-
-      {/* Main Content */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-5 sm:py-7 space-y-6">
-        {/* Workspace Utility Toolbar */}
-        <section
-          aria-label="Arena Utilities"
-          className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-white/10"
-        >
-          <div className="text-xs text-slate-400">
-            <span className="lg:hidden font-medium text-slate-300">{appConfig.disclaimerText} · </span>
-            <span>
-              Player:{' '}
-              <strong className="text-slate-200 font-medium">
-                {wallet.session.mode === 'user' ? wallet.session.email : 'Guest'}
-              </strong>
-            </span>
-            <span aria-hidden="true"> · </span>
-            <span>1,000 Voucher Codes Active</span>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
+          {/* Right Controls: Level, Balance, Sound, Profile */}
+          <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
-              onClick={openAuth}
-              className="h-10 px-3.5 rounded-xl bg-[#121826] border border-white/10 hover:border-emerald-500/40 text-xs font-medium text-slate-200 flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
+              onClick={() => switchTab('promotion')}
+              aria-label={`Level ${wallet.level}, open Promotions`}
+              className="h-9 px-2.5 rounded-xl bg-amber-50 border border-amber-200 hover:border-amber-300 flex items-center gap-1 text-xs font-extrabold text-amber-700 cursor-pointer shrink-0"
             >
-              <User className="w-3.5 h-3.5 text-emerald-400" aria-hidden="true" />
-              <span>
-                {wallet.session.mode === 'user' ? wallet.session.displayName : 'Sign In / Guest'}
+              <Trophy className="w-3.5 h-3.5 text-amber-500" aria-hidden="true" />
+              <span className="font-mono tabular-nums whitespace-nowrap">Lv.{wallet.level}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => switchTab('refer')}
+              aria-label="Wallet balance, open Refer and Earn"
+              className="h-9 px-3 rounded-full bg-[#F6F7FB] border border-slate-200 hover:border-[#F25C54]/60 flex items-center gap-1.5 cursor-pointer"
+            >
+              <span className="font-mono tabular-nums text-xs sm:text-sm font-extrabold text-slate-900 whitespace-nowrap">
+                {formatRupees(wallet.balance)}
               </span>
             </button>
 
@@ -225,203 +195,251 @@ export default function App() {
               type="button"
               onClick={handleToggleSound}
               aria-pressed={wallet.soundEnabled}
-              className="h-10 px-3.5 rounded-xl bg-[#121826] border border-white/10 hover:border-white/25 text-xs font-medium text-slate-200 flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
+              aria-label={wallet.soundEnabled ? 'Mute sound effects' : 'Enable sound effects'}
+              className="w-9 h-9 rounded-xl bg-[#F6F7FB] border border-slate-200 hover:border-slate-300 flex items-center justify-center text-slate-700 cursor-pointer"
             >
               {wallet.soundEnabled ? (
-                <Volume2 className="w-3.5 h-3.5 text-emerald-400" aria-hidden="true" />
+                <Volume2 className="w-4 h-4 text-[#F25C54]" aria-hidden="true" />
               ) : (
-                <VolumeX className="w-3.5 h-3.5 text-slate-400" aria-hidden="true" />
+                <VolumeX className="w-4 h-4 text-slate-400" aria-hidden="true" />
               )}
-              <span>{wallet.soundEnabled ? 'Sound On' : 'Muted'}</span>
             </button>
 
             <button
               type="button"
-              onClick={openVault}
-              className="h-10 px-3.5 rounded-xl bg-[#121826] border border-white/10 hover:border-amber-400/40 text-xs font-medium text-slate-200 flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
+              onClick={() => switchTab('account')}
+              aria-label="Open player account"
+              className="hidden sm:flex h-9 px-3 rounded-xl bg-[#F6F7FB] border border-slate-200 hover:border-[#F25C54]/60 items-center gap-1.5 text-xs font-semibold text-slate-700 cursor-pointer"
             >
-              <Lock className="w-3.5 h-3.5 text-amber-400" aria-hidden="true" />
-              <span>Owner Vault</span>
+              <User className="w-3.5 h-3.5 text-[#F25C54]" aria-hidden="true" />
+              <span className="max-w-[96px] truncate">{profile.displayName}</span>
             </button>
           </div>
-        </section>
+        </div>
+      </header>
 
-        {/* Arena View */}
-        {activeTab === 'arena' && (
-          <div className="space-y-6">
-            {/* 4-Game Selector */}
-            <div
-              role="tablist"
-              aria-label="Select mini-game"
-              className="grid grid-cols-2 lg:grid-cols-4 gap-3"
-            >
-              {GAMES.map((game) => {
-                const Icon = game.icon;
-                const selected = activeGame === game.id;
-                return (
+      {/* Main Content */}
+      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-5 sm:py-7">
+        {/* HOME: Lobby or Active Dark-Stage Game */}
+        <div className={activeTab === 'home' ? 'block space-y-5' : 'hidden'}>
+          {activeGame === null ? (
+            <LobbyView
+              balance={wallet.balance}
+              level={wallet.level}
+              xp={wallet.xp}
+              dailyClaimedToday={dailyStatus.claimedToday}
+              mysterySpins={wallet.mysterySpins}
+              onSelectGame={openGame}
+              onOpenRefer={() => switchTab('refer')}
+              onOpenPromotion={() => switchTab('promotion')}
+            />
+          ) : (
+            <div className="rounded-3xl bg-[#0B0F17] text-slate-100 border border-slate-800 p-4 sm:p-6 shadow-xl space-y-5">
+              {/* Game Top Bar */}
+              <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-white/10">
+                <div className="flex items-center gap-3">
                   <button
-                    key={game.id}
                     type="button"
-                    role="tab"
-                    aria-selected={selected}
-                    onClick={() => switchGame(game.id)}
-                    className={`min-h-[60px] p-3.5 rounded-2xl border text-left flex items-center gap-3 transition-all cursor-pointer ${
-                      selected
-                        ? 'bg-[#121826] border-emerald-500/70 shadow-sm'
-                        : 'bg-[#121826]/60 border-white/10 hover:border-white/25'
-                    }`}
+                    onClick={backToLobby}
+                    className="h-10 px-3.5 rounded-xl bg-[#121826] hover:bg-slate-800 border border-white/10 text-xs font-semibold text-slate-200 flex items-center gap-1.5 cursor-pointer"
                   >
-                    <div
-                      className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
-                        selected ? 'bg-emerald-500 text-slate-950' : 'bg-[#0B0F17] text-slate-300'
-                      }`}
-                    >
-                      <Icon className="w-5 h-5" aria-hidden="true" />
-                    </div>
-                    <div className="min-w-0">
-                      <div className="text-sm font-semibold text-slate-100 truncate">{game.label}</div>
-                      <div className="text-xs text-slate-400 truncate">{game.summary}</div>
-                    </div>
+                    <ArrowLeft className="w-4 h-4" aria-hidden="true" />
+                    <span>Back to Lobby</span>
                   </button>
-                );
-              })}
-            </div>
+                  <div>
+                    <h1 className="font-display text-lg sm:text-xl font-bold text-white leading-tight">
+                      {GAME_TITLES[activeGame].title}
+                    </h1>
+                    <p className="text-xs text-slate-400">{GAME_TITLES[activeGame].subtitle}</p>
+                  </div>
+                </div>
 
-            <div className={activeGame === 'color' ? 'block' : 'hidden'}>
+                <div className="flex items-center gap-4">
+                  <div className="hidden sm:block text-right font-mono tabular-nums">
+                    <div className="text-[11px] text-slate-400">Player Rank</div>
+                    <div className="text-xs font-bold text-amber-300">Lv.{wallet.level}</div>
+                  </div>
+                  <div className="text-right font-mono tabular-nums">
+                    <div className="text-[11px] text-slate-400">Balance</div>
+                    <div className="text-sm sm:text-base font-bold text-emerald-400">
+                      {formatRupees(wallet.balance)}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Keep 30s Synchronized Live Games Mounted Silently When Inactive */}
+              <div className={activeGame === 'color' ? 'block' : 'hidden'}>
+                <ColorPredictionGame
+                  balance={wallet.balance}
+                  recentRounds={wallet.colorRounds}
+                  isActive={activeTab === 'home' && activeGame === 'color'}
+                  onGoToRefer={() => switchTab('refer')}
+                />
+              </div>
+
+              <div className={activeGame === 'aviator' ? 'block' : 'hidden'}>
+                <CrashGame
+                  balance={wallet.balance}
+                  crashHistory={wallet.crashHistory}
+                  isActive={activeTab === 'home' && activeGame === 'aviator'}
+                  onGoToRefer={() => switchTab('refer')}
+                />
+              </div>
+
+              {activeGame === 'mines' && (
+                <MinesGame balance={wallet.balance} onGoToRefer={() => switchTab('refer')} />
+              )}
+
+              {activeGame === 'vortex' && (
+                <VortexGame balance={wallet.balance} onGoToRefer={() => switchTab('refer')} />
+              )}
+
+              {activeGame === 'chicken' && (
+                <ChickenRoadGame balance={wallet.balance} onGoToRefer={() => switchTab('refer')} />
+              )}
+
+              {activeGame === 'dice' && (
+                <DiceGame balance={wallet.balance} onGoToRefer={() => switchTab('refer')} />
+              )}
+
+              {activeGame === 'arrow' && (
+                <ArrowTargetGame balance={wallet.balance} onGoToRefer={() => switchTab('refer')} />
+              )}
+            </div>
+          )}
+
+          {/* Keep 30s live loops synced in background while viewing Lobby */}
+          {activeGame === null && (
+            <div className="hidden" aria-hidden="true">
               <ColorPredictionGame
                 balance={wallet.balance}
                 recentRounds={wallet.colorRounds}
-                isActive={activeTab === 'arena' && activeGame === 'color'}
-                onGoToRedeem={() => switchTab('redeem')}
+                isActive={false}
+                onGoToRefer={() => switchTab('refer')}
               />
-            </div>
-
-            {activeGame === 'mines' && (
-              <MinesGame balance={wallet.balance} onGoToRedeem={() => switchTab('redeem')} />
-            )}
-
-            <div className={activeGame === 'crash' ? 'block' : 'hidden'}>
               <CrashGame
                 balance={wallet.balance}
                 crashHistory={wallet.crashHistory}
-                isActive={activeTab === 'arena' && activeGame === 'crash'}
-                onGoToRedeem={() => switchTab('redeem')}
+                isActive={false}
+                onGoToRefer={() => switchTab('refer')}
               />
             </div>
+          )}
+        </div>
 
-            {activeGame === 'dice' && (
-              <DiceGame balance={wallet.balance} onGoToRedeem={() => switchTab('redeem')} />
-            )}
-          </div>
+        {/* ACTIVITY */}
+        {activeTab === 'activity' && (
+          <ActivityView history={wallet.history} onPlayGames={backToLobby} />
         )}
 
-        {/* Deposit & Withdraw View */}
-        {activeTab === 'wallet' && (
-          <WalletCashierView
-            balance={wallet.balance}
-            transactions={wallet.transactions}
-            session={wallet.session}
-            onOpenAuth={openAuth}
+        {/* REFER & EARN */}
+        {activeTab === 'refer' && (
+          <ReferEarnView profile={profile} balance={wallet.balance} referrals={wallet.referrals} />
+        )}
+
+        {/* PROMOTION */}
+        {activeTab === 'promotion' && (
+          <PromotionView
+            level={wallet.level}
+            xp={wallet.xp}
+            mysterySpins={wallet.mysterySpins}
+            promoJoinReferralCode={wallet.promoJoinReferralCode}
+            history={wallet.history}
+            referrals={wallet.referrals}
+            claimedMissions={wallet.claimedMissions}
+            onNavigateHome={backToLobby}
+            onNavigateRefer={() => switchTab('refer')}
           />
         )}
 
-        {/* Redeem View */}
-        {activeTab === 'redeem' && (
-          <RedeemView
+        {/* ACCOUNT */}
+        {activeTab === 'account' && (
+          <AccountView
+            profile={profile}
             balance={wallet.balance}
-            redeemedCodes={wallet.redeemedCodes}
-            onOpenVault={openVault}
+            level={wallet.level}
+            xp={wallet.xp}
+            soundEnabled={wallet.soundEnabled}
+            onNavigateTab={switchTab}
           />
         )}
-
-        {/* History View */}
-        {activeTab === 'history' && <HistoryView history={wallet.history} />}
       </main>
 
-      {/* Footer */}
-      <footer className="border-t border-white/10 py-6 px-4 sm:px-6 text-xs text-slate-400">
-        <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
-          <div className="font-medium text-slate-300">{appConfig.disclaimerText}</div>
-          <div className="flex flex-wrap items-center gap-2 text-slate-500">
-            <span>{appConfig.appName}</span>
-            <span aria-hidden="true">·</span>
-            <span>Portable React + Vite Architecture</span>
-            <span aria-hidden="true">·</span>
-            <span>Zero Real-Money Wagering</span>
-          </div>
+      {/* Clean Footer */}
+      <footer className="border-t border-slate-200 bg-white py-4 px-4 sm:px-6 text-xs text-slate-500">
+        <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2">
+          <span className="font-semibold text-slate-700">{appConfig.appName}</span>
+          <span>7 Playable Games · Daily Rewards & Level Progression</span>
         </div>
       </footer>
 
-      {/* Mobile Bottom Thumb-Zone Navigation */}
+      {/* Mobile Fixed 5-Tab Bottom Navigation */}
       <nav
         aria-label="Mobile Navigation"
-        className="md:hidden fixed bottom-0 left-0 right-0 z-30 h-14 bg-[#0B0F17]/95 backdrop-blur-md border-t border-white/10 grid grid-cols-5"
+        className="md:hidden fixed bottom-0 left-0 right-0 z-30 h-15 bg-white/95 backdrop-blur-md border-t border-slate-200 grid grid-cols-5 items-center px-1"
       >
         <button
           type="button"
-          onClick={() => switchTab('arena')}
-          className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium cursor-pointer ${
-            activeTab === 'arena' ? 'text-emerald-400' : 'text-slate-400'
+          onClick={backToLobby}
+          className={`h-full flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold cursor-pointer ${
+            activeTab === 'home' ? 'text-[#F25C54]' : 'text-slate-500'
           }`}
         >
-          <Gamepad2 className="w-4 h-4" aria-hidden="true" />
-          <span>Arena</span>
+          <Home className="w-4 h-4" aria-hidden="true" />
+          <span>Home</span>
         </button>
 
         <button
           type="button"
-          onClick={() => switchTab('wallet')}
-          className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium cursor-pointer ${
-            activeTab === 'wallet' ? 'text-emerald-400' : 'text-slate-400'
-          }`}
-        >
-          <Wallet className="w-4 h-4" aria-hidden="true" />
-          <span>Wallet</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => switchTab('redeem')}
-          className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium cursor-pointer ${
-            activeTab === 'redeem' ? 'text-emerald-400' : 'text-slate-400'
-          }`}
-        >
-          <Ticket className="w-4 h-4" aria-hidden="true" />
-          <span>Redeem</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => switchTab('history')}
-          className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium cursor-pointer ${
-            activeTab === 'history' ? 'text-emerald-400' : 'text-slate-400'
+          onClick={() => switchTab('activity')}
+          className={`h-full flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold cursor-pointer ${
+            activeTab === 'activity' ? 'text-[#F25C54]' : 'text-slate-500'
           }`}
         >
           <History className="w-4 h-4" aria-hidden="true" />
-          <span>History</span>
+          <span>Activity</span>
         </button>
 
         <button
           type="button"
-          onClick={openVault}
-          className="flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium text-slate-400 cursor-pointer"
+          onClick={() => switchTab('refer')}
+          className="h-full flex flex-col items-center justify-center gap-0.5 text-[10px] font-bold cursor-pointer relative"
         >
-          <Lock className="w-4 h-4" aria-hidden="true" />
-          <span>Vault</span>
+          <span
+            className={`w-10 h-10 -mt-3 rounded-full flex items-center justify-center shadow-md border-2 border-white ${
+              activeTab === 'refer'
+                ? 'bg-[#D93830] text-white'
+                : 'bg-gradient-to-br from-[#F25C54] to-[#FB7185] text-white'
+            }`}
+          >
+            <Gift className="w-4 h-4" aria-hidden="true" />
+          </span>
+          <span className={activeTab === 'refer' ? 'text-[#F25C54]' : 'text-slate-700'}>Refer</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => switchTab('promotion')}
+          className={`h-full flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold cursor-pointer ${
+            activeTab === 'promotion' ? 'text-[#F25C54]' : 'text-slate-500'
+          }`}
+        >
+          <Award className="w-4 h-4" aria-hidden="true" />
+          <span>Promotion</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => switchTab('account')}
+          className={`h-full flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold cursor-pointer ${
+            activeTab === 'account' ? 'text-[#F25C54]' : 'text-slate-500'
+          }`}
+        >
+          <User className="w-4 h-4" aria-hidden="true" />
+          <span>Account</span>
         </button>
       </nav>
-
-      {/* Modals */}
-      <AuthModal open={authOpen} onClose={() => setAuthOpen(false)} session={wallet.session} />
-
-      <CodeVaultModal
-        open={vaultOpen}
-        onClose={() => {
-          soundFx.stopAll();
-          setVaultOpen(false);
-        }}
-        redeemedCodes={wallet.redeemedCodes}
-      />
     </div>
   );
 }

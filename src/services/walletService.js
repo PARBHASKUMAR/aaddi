@@ -1,160 +1,84 @@
 import { appConfig } from '../config/appConfig.js';
 
-/**
- * Unambiguous 32-character alphabet (omits 0, O, 1, I) for crisp readability.
- */
-const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-const CODE_PATTERN = /^CF-[A-Z2-9]{4}-[A-Z2-9]{4}$/;
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+const PHONE_PATTERN = /^\d{10}$/;
 
-const AUTH_USERS_KEY = `${appConfig.storageKey}_users`;
-const AUTH_SESSION_KEY = `${appConfig.storageKey}_session`;
-const GLOBAL_REDEEMED_KEY = `${appConfig.storageKey}_redeemed_global`;
+const PROMO_CATALOG = {
+  WELCOME50: 50,
+  ARENA75: 75,
+  LUCKY40: 40,
+  BONUS90: 90,
+  SPIN50: 50,
+  FAST30: 30,
+};
 
-/**
- * Mulberry32 deterministic PRNG so all 1,000 codes are identical across devices
- * and sessions without storing a massive static list in the bundle.
- * @param {number} seed
- * @returns {() => number}
- */
-function createSeededRng(seed) {
-  let state = seed >>> 0;
-  return function next() {
-    state = (state + 0x6d2b79f5) >>> 0;
-    let t = Math.imul(state ^ (state >>> 15), 1 | state);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
+const MYSTERY_WHEEL_PRIZES = [
+  { id: 'r50', label: '₹50', type: 'cash', amount: 50, color: '#ef4444' },
+  { id: 'r75', label: '₹75', type: 'cash', amount: 75, color: '#f97316' },
+  { id: 'r100', label: '₹100', type: 'cash', amount: 100, color: '#10b981' },
+  { id: 'xp75', label: '+75 XP', type: 'xp', amount: 75, color: '#6366f1' },
+  { id: 'r150', label: '₹150', type: 'cash', amount: 150, color: '#ec4899' },
+  { id: 'r200', label: '₹200', type: 'cash', amount: 200, color: '#f59e0b' },
+];
 
-let cachedCodes = null;
-let cachedCodeSet = null;
-
-/**
- * Generates and caches exactly 1,000 unique single-use redeem codes (CF-XXXX-XXXX).
- * @returns {string[]}
- */
-export function generateDeterministicCodes() {
-  if (cachedCodes) return cachedCodes;
-
-  const rng = createSeededRng(0x43464152); // "CFAR"
-  const unique = new Set();
-
-  while (unique.size < appConfig.totalRedeemCodes) {
-    let partA = '';
-    let partB = '';
-    for (let i = 0; i < 4; i += 1) {
-      partA += CODE_ALPHABET[Math.floor(rng() * CODE_ALPHABET.length)];
-      partB += CODE_ALPHABET[Math.floor(rng() * CODE_ALPHABET.length)];
-    }
-    unique.add(`CF-${partA}-${partB}`);
-  }
-
-  cachedCodes = Array.from(unique);
-  cachedCodeSet = unique;
-  return cachedCodes;
-}
-
-function getCodeSet() {
-  if (!cachedCodeSet) {
-    generateDeterministicCodes();
-  }
-  return cachedCodeSet;
-}
-
-function roundCredits(value) {
+function roundAmount(value) {
   return Math.max(0, Math.round((Number(value) + Number.EPSILON) * 100) / 100);
 }
 
-function bytesToHex(bytes) {
-  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+function getLocalDateKey(date = new Date()) {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
 }
 
-function generateSaltHex() {
-  const bytes = new Uint8Array(16);
+function getYesterdayDateKey() {
+  const d = new Date();
+  d.setDate(d.getDate() - 1);
+  return getLocalDateKey(d);
+}
+
+function getXpNeededForLevel(level) {
+  const safeLevel = Math.max(1, Math.floor(level));
+  return safeLevel * safeLevel * 120;
+}
+
+function getLevelUpBonus(newLevel) {
+  return Math.min(95, 20 + newLevel * 5);
+}
+
+function cryptoRandomInt(maxExclusive) {
   if (typeof globalThis !== 'undefined' && globalThis.crypto?.getRandomValues) {
-    globalThis.crypto.getRandomValues(bytes);
+    const range = 0x100000000;
+    const limit = range - (range % maxExclusive);
+    const buf = new Uint32Array(1);
+    let val = 0;
+    do {
+      globalThis.crypto.getRandomValues(buf);
+      val = buf[0];
+    } while (val >= limit);
+    return val % maxExclusive;
   }
-  return bytesToHex(bytes);
+  return 0;
 }
 
-async function hashPassword(password, saltHex) {
-  const input = new TextEncoder().encode(`${saltHex}:${password}`);
-  if (typeof globalThis !== 'undefined' && globalThis.crypto?.subtle) {
-    const digest = await globalThis.crypto.subtle.digest('SHA-256', input);
-    return bytesToHex(new Uint8Array(digest));
+function createCryptoCode(prefix, length) {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let out = prefix;
+  for (let i = 0; i < length; i += 1) {
+    out += alphabet[cryptoRandomInt(alphabet.length)];
   }
-  // Fallback deterministic mix only when SubtleCrypto is unavailable in non-secure contexts
-  let h1 = 0x811c9dc5;
-  for (let i = 0; i < input.length; i += 1) {
-    h1 ^= input[i];
-    h1 = Math.imul(h1, 0x01000193);
-  }
-  return (h1 >>> 0).toString(16).padStart(8, '0');
+  return out;
 }
 
-function readJsonStorage(key, fallback) {
-  try {
-    if (typeof window === 'undefined' || !window.localStorage) return fallback;
-    const raw = window.localStorage.getItem(key);
-    if (!raw) return fallback;
-    return JSON.parse(raw);
-  } catch {
-    return fallback;
-  }
-}
-
-function writeJsonStorage(key, value) {
-  try {
-    if (typeof window !== 'undefined' && window.localStorage) {
-      window.localStorage.setItem(key, JSON.stringify(value));
-    }
-  } catch {
-    // Ignore storage quota errors
-  }
-}
-
-function createGuestSession() {
-  return {
-    mode: 'guest',
-    userId: 'guest',
-    email: null,
-    displayName: 'Guest Player',
-  };
-}
-
-function readActiveSession() {
-  const saved = readJsonStorage(AUTH_SESSION_KEY, null);
-  if (
-    saved &&
-    typeof saved === 'object' &&
-    (saved.mode === 'guest' || saved.mode === 'user') &&
-    typeof saved.userId === 'string' &&
-    saved.userId.length > 0
-  ) {
-    return {
-      mode: saved.mode,
-      userId: saved.userId,
-      email: typeof saved.email === 'string' ? saved.email : null,
-      displayName: typeof saved.displayName === 'string' ? saved.displayName : 'Player',
-    };
-  }
-  return createGuestSession();
-}
-
-function getWalletStorageKey(userId) {
-  return `${appConfig.storageKey}_${userId || 'guest'}`;
-}
-
-function readGlobalRedeemed() {
-  const data = readJsonStorage(GLOBAL_REDEEMED_KEY, {});
-  return data && typeof data === 'object' && !Array.isArray(data) ? data : {};
+function createUid() {
+  return String(1000000 + cryptoRandomInt(9000000));
 }
 
 function createInitialColorRounds() {
   const seedNumbers = [4, 9, 2, 7, 5, 1, 8, 0, 3, 6];
   return seedNumbers.map((num, idx) => ({
-    roundId: `20261205${String(101 + idx).padStart(3, '0')}`,
+    roundId: `20261206${String(101 + idx).padStart(3, '0')}`,
     number: num,
     color: num === 0 ? 'violet-red' : num === 5 ? 'violet-green' : num % 2 === 1 ? 'green' : 'red',
     size: num >= 5 ? 'Big' : 'Small',
@@ -163,73 +87,125 @@ function createInitialColorRounds() {
 }
 
 function createInitialCrashHistory() {
-  return [2.41, 1.18, 5.75, 1.84, 3.12, 1.03, 8.9, 1.56];
+  return [1.84, 3.63, 1.13, 6.02, 1.47, 7.41, 2.35, 1.08];
 }
 
-function createDefaultWalletData(session) {
+function createDefaultState() {
   return {
     balance: appConfig.initialBalance,
-    redeemedCodes: readGlobalRedeemed(),
+    level: 1,
+    xp: 0,
+    totalXp: 0,
+    loginStreak: 0,
+    lastDailyClaimDate: null,
+    mysterySpins: 0,
+    promoJoinReferralCode: createCryptoCode('JOIN-', 6),
+    usedOneTimeRefCodes: [],
     history: [],
-    transactions: [],
+    referrals: [],
+    claimedPromos: {},
+    claimedMissions: {},
     soundEnabled: true,
     colorRounds: createInitialColorRounds(),
     crashHistory: createInitialCrashHistory(),
-    session: session || createGuestSession(),
+    profile: null,
   };
 }
 
-function readStorageStateForSession(session) {
-  const defaults = createDefaultWalletData(session);
-  const parsed = readJsonStorage(getWalletStorageKey(session.userId), null);
-  const globalRedeemed = readGlobalRedeemed();
+function readStorageState() {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) {
+      return createDefaultState();
+    }
+    const raw = window.localStorage.getItem(appConfig.storageKey);
+    if (!raw) return createDefaultState();
 
-  if (!parsed || typeof parsed !== 'object') {
-    return defaults;
+    const parsed = JSON.parse(raw);
+    const defaults = createDefaultState();
+
+    const profile =
+      parsed.profile && typeof parsed.profile === 'object' && typeof parsed.profile.uid === 'string'
+        ? {
+            uid: parsed.profile.uid,
+            mode: parsed.profile.mode === 'local' ? 'local' : 'guest',
+            displayName: String(parsed.profile.displayName || 'Guest Player'),
+            contactType:
+              parsed.profile.contactType === 'phone' || parsed.profile.contactType === 'email'
+                ? parsed.profile.contactType
+                : null,
+            contactValue: typeof parsed.profile.contactValue === 'string' ? parsed.profile.contactValue : null,
+            referralCode: String(parsed.profile.referralCode || createCryptoCode('CFA-', 6)),
+            joinedAt: String(parsed.profile.joinedAt || new Date().toISOString()),
+          }
+        : null;
+
+    const usedCodes = Array.isArray(parsed.usedOneTimeRefCodes)
+      ? parsed.usedOneTimeRefCodes.map((c) => String(c).toUpperCase())
+      : [];
+
+    const hasOwnPromoField = Object.prototype.hasOwnProperty.call(parsed, 'promoJoinReferralCode');
+    const promoJoinReferralCode = hasOwnPromoField
+      ? typeof parsed.promoJoinReferralCode === 'string'
+        ? parsed.promoJoinReferralCode.toUpperCase()
+        : null
+      : usedCodes.length === 0
+      ? createCryptoCode('JOIN-', 6)
+      : null;
+
+    return {
+      balance:
+        typeof parsed.balance === 'number' && Number.isFinite(parsed.balance) && parsed.balance >= 0
+          ? roundAmount(parsed.balance)
+          : defaults.balance,
+      level: typeof parsed.level === 'number' && parsed.level >= 1 ? Math.floor(parsed.level) : 1,
+      xp: typeof parsed.xp === 'number' && parsed.xp >= 0 ? Math.floor(parsed.xp) : 0,
+      totalXp: typeof parsed.totalXp === 'number' && parsed.totalXp >= 0 ? Math.floor(parsed.totalXp) : 0,
+      loginStreak:
+        typeof parsed.loginStreak === 'number' && parsed.loginStreak >= 0 && parsed.loginStreak <= 7
+          ? Math.floor(parsed.loginStreak)
+          : 0,
+      lastDailyClaimDate: typeof parsed.lastDailyClaimDate === 'string' ? parsed.lastDailyClaimDate : null,
+      mysterySpins: typeof parsed.mysterySpins === 'number' && parsed.mysterySpins >= 0 ? Math.floor(parsed.mysterySpins) : 0,
+      promoJoinReferralCode,
+      usedOneTimeRefCodes: usedCodes,
+      history: Array.isArray(parsed.history) ? parsed.history.slice(0, appConfig.maxHistoryItems) : [],
+      referrals: Array.isArray(parsed.referrals) ? parsed.referrals.slice(0, 50) : [],
+      claimedPromos:
+        parsed.claimedPromos && typeof parsed.claimedPromos === 'object' && !Array.isArray(parsed.claimedPromos)
+          ? parsed.claimedPromos
+          : {},
+      claimedMissions:
+        parsed.claimedMissions && typeof parsed.claimedMissions === 'object' && !Array.isArray(parsed.claimedMissions)
+          ? parsed.claimedMissions
+          : {},
+      soundEnabled: typeof parsed.soundEnabled === 'boolean' ? parsed.soundEnabled : true,
+      colorRounds:
+        Array.isArray(parsed.colorRounds) && parsed.colorRounds.length > 0
+          ? parsed.colorRounds.slice(0, 20)
+          : defaults.colorRounds,
+      crashHistory:
+        Array.isArray(parsed.crashHistory) && parsed.crashHistory.length > 0
+          ? parsed.crashHistory.slice(0, 20)
+          : defaults.crashHistory,
+      profile,
+    };
+  } catch {
+    return createDefaultState();
   }
-
-  return {
-    balance:
-      typeof parsed.balance === 'number' && Number.isFinite(parsed.balance) && parsed.balance >= 0
-        ? roundCredits(parsed.balance)
-        : defaults.balance,
-    redeemedCodes: {
-      ...(parsed.redeemedCodes && typeof parsed.redeemedCodes === 'object' && !Array.isArray(parsed.redeemedCodes)
-        ? parsed.redeemedCodes
-        : {}),
-      ...globalRedeemed,
-    },
-    history: Array.isArray(parsed.history) ? parsed.history.slice(0, appConfig.maxHistoryItems) : [],
-    transactions: Array.isArray(parsed.transactions) ? parsed.transactions.slice(0, 40) : [],
-    soundEnabled: typeof parsed.soundEnabled === 'boolean' ? parsed.soundEnabled : true,
-    colorRounds:
-      Array.isArray(parsed.colorRounds) && parsed.colorRounds.length > 0
-        ? parsed.colorRounds.slice(0, 20)
-        : defaults.colorRounds,
-    crashHistory:
-      Array.isArray(parsed.crashHistory) && parsed.crashHistory.length > 0
-        ? parsed.crashHistory.slice(0, 20)
-        : defaults.crashHistory,
-    session,
-  };
 }
 
 function writeStorageState(state) {
-  writeJsonStorage(getWalletStorageKey(state.session.userId), {
-    balance: state.balance,
-    redeemedCodes: state.redeemedCodes,
-    history: state.history,
-    transactions: state.transactions,
-    soundEnabled: state.soundEnabled,
-    colorRounds: state.colorRounds,
-    crashHistory: state.crashHistory,
-  });
-  writeJsonStorage(GLOBAL_REDEEMED_KEY, state.redeemedCodes);
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(appConfig.storageKey, JSON.stringify(state));
+    }
+  } catch {
+    // Ignore storage quota errors
+  }
 }
 
 const listeners = new Set();
-let currentSession = readActiveSession();
-let currentState = readStorageStateForSession(currentSession);
+let currentState = readStorageState();
 
 function notifyListeners() {
   const snapshot = getSnapshot();
@@ -237,7 +213,7 @@ function notifyListeners() {
     try {
       cb(snapshot);
     } catch {
-      // Isolate listener exceptions
+      // Isolate listener errors
     }
   });
 }
@@ -253,20 +229,54 @@ function commitState(updater) {
 function getSnapshot() {
   return {
     ...currentState,
-    redeemedCodes: { ...currentState.redeemedCodes },
+    usedOneTimeRefCodes: [...currentState.usedOneTimeRefCodes],
     history: [...currentState.history],
-    transactions: [...currentState.transactions],
+    referrals: [...currentState.referrals],
+    claimedPromos: { ...currentState.claimedPromos },
+    claimedMissions: { ...currentState.claimedMissions },
     colorRounds: [...currentState.colorRounds],
     crashHistory: [...currentState.crashHistory],
-    session: { ...currentState.session },
+    profile: currentState.profile ? { ...currentState.profile } : null,
   };
 }
 
-/**
- * Optional HTTP adapter scaffold for future backend migration when
- * VITE_PAYMENT_MODE="api" and VITE_API_BASE_URL is configured.
- */
-async function callBackendAdapter(endpoint, payload) {
+function applyXpProgression(prevState, xpGain, nowIso) {
+  if (!xpGain || xpGain <= 0) return prevState;
+  let nextLevel = prevState.level;
+  let nextXp = prevState.xp + xpGain;
+  const nextTotalXp = prevState.totalXp + xpGain;
+  let bonusAdded = 0;
+  const levelLogs = [];
+
+  while (nextXp >= getXpNeededForLevel(nextLevel)) {
+    nextXp -= getXpNeededForLevel(nextLevel);
+    nextLevel += 1;
+    const reward = getLevelUpBonus(nextLevel);
+    bonusAdded += reward;
+    levelLogs.push({
+      id: `${Date.now()}-lvl-${nextLevel}`,
+      type: 'promo',
+      game: 'Level Up',
+      stake: 0,
+      multiplier: 1,
+      payout: reward,
+      net: reward,
+      summary: `Reached Level ${nextLevel} · +₹${reward}`,
+      timestamp: nowIso,
+    });
+  }
+
+  return {
+    ...prevState,
+    level: nextLevel,
+    xp: nextXp,
+    totalXp: nextTotalXp,
+    balance: roundAmount(prevState.balance + bonusAdded),
+    history: [...levelLogs, ...prevState.history].slice(0, appConfig.maxHistoryItems),
+  };
+}
+
+async function callBackendApi(endpoint, payload) {
   if (appConfig.paymentMode !== 'api' || !appConfig.apiBaseUrl) {
     return null;
   }
@@ -277,7 +287,7 @@ async function callBackendAdapter(endpoint, payload) {
   });
   if (!response.ok) {
     const errBody = await response.json().catch(() => ({}));
-    throw new Error(errBody.message || `API request failed (${response.status})`);
+    throw new Error(errBody.message || `API error (${response.status})`);
   }
   return response.json();
 }
@@ -285,6 +295,18 @@ async function callBackendAdapter(endpoint, payload) {
 export const walletService = {
   getConfig() {
     return appConfig;
+  },
+
+  getPromoCodeList() {
+    return Object.entries(PROMO_CATALOG).map(([code, amount]) => ({
+      code,
+      amount,
+      claimed: Boolean(currentState.claimedPromos[code]),
+    }));
+  },
+
+  getMysteryWheelPrizes() {
+    return MYSTERY_WHEEL_PRIZES;
   },
 
   getState() {
@@ -305,174 +327,167 @@ export const walletService = {
     }));
   },
 
-  /**
-   * Registers a new player account with Gmail + salted SHA-256 password hash.
-   */
-  async registerAccount({ email, password, displayName }) {
-    const cleanEmail = String(email || '').trim().toLowerCase();
-    const cleanPassword = String(password || '');
-    const cleanName = String(displayName || '').trim() || cleanEmail.split('@')[0] || 'Player';
-
-    if (!EMAIL_PATTERN.test(cleanEmail)) {
-      return { ok: false, message: 'Enter a valid Gmail address (e.g. name@gmail.com).' };
-    }
-    if (cleanPassword.length < 6) {
-      return { ok: false, message: 'Password must be at least 6 characters.' };
-    }
-
-    const users = readJsonStorage(AUTH_USERS_KEY, []);
-    const list = Array.isArray(users) ? users : [];
-    if (list.some((u) => u.email === cleanEmail)) {
-      return { ok: false, message: 'This Gmail is already registered. Please sign in instead.' };
-    }
-
-    const salt = generateSaltHex();
-    const passwordHash = await hashPassword(cleanPassword, salt);
-    const userId = `user_${Date.now()}_${salt.slice(0, 6)}`;
-
-    const newUser = {
-      id: userId,
-      email: cleanEmail,
-      displayName: cleanName,
-      salt,
-      passwordHash,
-      createdAt: new Date().toISOString(),
+  enterAsGuest() {
+    const profile = {
+      uid: createUid(),
+      mode: 'guest',
+      displayName: 'Guest Player',
+      contactType: null,
+      contactValue: null,
+      referralCode: currentState.profile?.referralCode || createCryptoCode('CFA-', 6),
+      joinedAt: new Date().toISOString(),
     };
 
-    writeJsonStorage(AUTH_USERS_KEY, [...list, newUser]);
+    commitState((prev) => ({
+      ...prev,
+      promoJoinReferralCode:
+        prev.promoJoinReferralCode !== null
+          ? prev.promoJoinReferralCode
+          : prev.usedOneTimeRefCodes.length === 0
+          ? createCryptoCode('JOIN-', 6)
+          : null,
+      profile,
+    }));
 
-    const nextSession = {
-      mode: 'user',
-      userId,
-      email: cleanEmail,
-      displayName: cleanName,
-    };
-    currentSession = nextSession;
-    writeJsonStorage(AUTH_SESSION_KEY, nextSession);
-    currentState = readStorageStateForSession(nextSession);
-    writeStorageState(currentState);
-    notifyListeners();
-
-    return {
-      ok: true,
-      session: nextSession,
-      message: `Account created for ${cleanEmail} with ₹${appConfig.initialBalance.toLocaleString('en-IN')} starting balance.`,
-    };
+    return { ok: true, profile };
   },
 
-  /**
-   * Signs in an existing player using Gmail + password verification.
-   */
-  async loginAccount({ email, password }) {
-    const cleanEmail = String(email || '').trim().toLowerCase();
-    const cleanPassword = String(password || '');
+  async enterLocalProfile({ contactType, contactValue, displayName, isRegister }) {
+    const cleanType = contactType === 'email' ? 'email' : 'phone';
+    const rawContact = String(contactValue || '').trim();
 
-    if (!EMAIL_PATTERN.test(cleanEmail)) {
-      return { ok: false, message: 'Enter a valid Gmail address.' };
-    }
-    if (!cleanPassword) {
-      return { ok: false, message: 'Enter your password.' };
-    }
-
-    const users = readJsonStorage(AUTH_USERS_KEY, []);
-    const list = Array.isArray(users) ? users : [];
-    const found = list.find((u) => u.email === cleanEmail);
-    if (!found) {
-      return { ok: false, message: 'No account found with this Gmail. Create a new account first.' };
+    if (cleanType === 'phone') {
+      const digits = rawContact.replace(/\D/g, '');
+      if (!PHONE_PATTERN.test(digits)) {
+        return { ok: false, message: 'Enter a valid 10-digit phone number.' };
+      }
+    } else if (!EMAIL_PATTERN.test(rawContact.toLowerCase())) {
+      return { ok: false, message: 'Enter a valid email address.' };
     }
 
-    const attemptHash = await hashPassword(cleanPassword, found.salt);
-    if (attemptHash !== found.passwordHash) {
-      return { ok: false, message: 'Incorrect password. Please try again.' };
+    if (appConfig.paymentMode === 'api' && appConfig.apiBaseUrl) {
+      try {
+        const res = await callBackendApi(isRegister ? '/auth/register' : '/auth/login', {
+          contactType: cleanType,
+          contactValue: rawContact,
+          displayName,
+        });
+        if (res && res.profile) {
+          commitState((prev) => ({ ...prev, profile: res.profile }));
+          return res;
+        }
+      } catch (err) {
+        return { ok: false, message: err instanceof Error ? err.message : 'Sign-in failed.' };
+      }
     }
 
-    const nextSession = {
-      mode: 'user',
-      userId: found.id,
-      email: found.email,
-      displayName: found.displayName || found.email.split('@')[0],
+    const formattedContact =
+      cleanType === 'phone' ? `+91 ${rawContact.replace(/\D/g, '')}` : rawContact.toLowerCase();
+    const defaultNick =
+      cleanType === 'email'
+        ? formattedContact.split('@')[0]
+        : `Player_${rawContact.replace(/\D/g, '').slice(-4)}`;
+
+    const profile = {
+      uid: currentState.profile?.uid || createUid(),
+      mode: 'local',
+      displayName: String(displayName || '').trim() || defaultNick,
+      contactType: cleanType,
+      contactValue: formattedContact,
+      referralCode: currentState.profile?.referralCode || createCryptoCode('CFA-', 6),
+      joinedAt: new Date().toISOString(),
     };
-    currentSession = nextSession;
-    writeJsonStorage(AUTH_SESSION_KEY, nextSession);
-    currentState = readStorageStateForSession(nextSession);
-    notifyListeners();
 
-    return {
-      ok: true,
-      session: nextSession,
-      message: `Welcome back, ${nextSession.displayName}.`,
-    };
+    commitState((prev) => ({
+      ...prev,
+      promoJoinReferralCode:
+        isRegister && prev.usedOneTimeRefCodes.length === 0
+          ? prev.promoJoinReferralCode || createCryptoCode('JOIN-', 6)
+          : prev.promoJoinReferralCode,
+      profile,
+    }));
+
+    return { ok: true, profile };
   },
 
-  /**
-   * Switches to the Guest Player profile immediately.
-   */
-  loginAsGuest() {
-    const guestSession = createGuestSession();
-    currentSession = guestSession;
-    writeJsonStorage(AUTH_SESSION_KEY, guestSession);
-    currentState = readStorageStateForSession(guestSession);
-    notifyListeners();
-    return { ok: true, session: guestSession, message: 'Signed in as Guest Player.' };
+  updateDisplayName(nextName) {
+    const clean = String(nextName || '').trim().slice(0, 28);
+    if (!clean || !currentState.profile) return { ok: false, message: 'Enter a valid nickname.' };
+    commitState((prev) => ({
+      ...prev,
+      profile: prev.profile ? { ...prev.profile, displayName: clean } : null,
+    }));
+    return { ok: true };
   },
 
-  /**
-   * Validates and deducts a Demo Credits stake before starting a round.
-   */
+  signOut() {
+    return commitState((prev) => ({
+      ...prev,
+      profile: null,
+    }));
+  },
+
   placeStake(amount) {
-    const stake = roundCredits(amount);
+    const stake = roundAmount(amount);
     if (!Number.isFinite(stake) || stake <= 0) {
-      return { ok: false, balance: currentState.balance, stake: 0, error: 'Enter a valid stake above 0.' };
+      return { ok: false, balance: currentState.balance, stake: 0, error: 'Enter a valid stake above ₹0.' };
     }
     if (stake > currentState.balance) {
       return {
         ok: false,
         balance: currentState.balance,
         stake: 0,
-        error: 'Insufficient balance. Redeem a code from Deposit / Redeem.',
+        error: 'Insufficient balance. Lower your stake or check Promotion / Refer & Earn.',
       };
     }
 
     const updated = commitState((prev) => ({
       ...prev,
-      balance: roundCredits(prev.balance - stake),
+      balance: roundAmount(prev.balance - stake),
     }));
 
     return { ok: true, balance: updated.balance, stake };
   },
 
-  /**
-   * Credits a winning payout back to the wallet.
-   */
   creditPayout(payout) {
-    const cleanPayout = roundCredits(payout);
+    const cleanPayout = roundAmount(payout);
     if (!Number.isFinite(cleanPayout) || cleanPayout <= 0) {
       return currentState.balance;
     }
     const updated = commitState((prev) => ({
       ...prev,
-      balance: roundCredits(prev.balance + cleanPayout),
+      balance: roundAmount(prev.balance + cleanPayout),
     }));
     return updated.balance;
   },
 
   recordHistory(entry) {
+    const nowIso = new Date().toISOString();
+    const stakeVal = roundAmount(entry.stake || 0);
+    const payoutVal = roundAmount(entry.payout || 0);
     const record = {
-      id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      id: `${Date.now()}-${cryptoRandomInt(99999)}`,
       type: entry.type || 'game',
       game: entry.game,
-      stake: roundCredits(entry.stake || 0),
+      stake: stakeVal,
       multiplier: Number(entry.multiplier || 0),
-      payout: roundCredits(entry.payout || 0),
-      net: Math.round(((Number(entry.payout || 0) - Number(entry.stake || 0)) + Number.EPSILON) * 100) / 100,
+      payout: payoutVal,
+      net: Math.round(((payoutVal - stakeVal) + Number.EPSILON) * 100) / 100,
       summary: String(entry.summary || ''),
-      timestamp: new Date().toISOString(),
+      timestamp: nowIso,
     };
 
-    return commitState((prev) => ({
-      ...prev,
-      history: [record, ...prev.history].slice(0, appConfig.maxHistoryItems),
-    }));
+    return commitState((prev) => {
+      const withRecord = {
+        ...prev,
+        history: [record, ...prev.history].slice(0, appConfig.maxHistoryItems),
+      };
+      if (record.type === 'game') {
+        const xpGain = 15 + Math.min(35, Math.floor(stakeVal / 50));
+        return applyXpProgression(withRecord, xpGain, nowIso);
+      }
+      return withRecord;
+    });
   },
 
   pushColorRound(roundResult) {
@@ -490,294 +505,59 @@ export const walletService = {
     }));
   },
 
-  /**
-   * Submits a Deposit request (logged in Wallet Transactions; uses backend API when configured).
-   */
-  async submitDepositRequest({ amount, method, reference }) {
-    const cleanAmount = roundCredits(amount);
-    const cleanMethod = String(method || 'UPI').trim();
-    const cleanRef = String(reference || '').trim();
+  getDailyLoginStatus() {
+    const todayKey = getLocalDateKey();
+    const yesterdayKey = getYesterdayDateKey();
+    const claimedToday = currentState.lastDailyClaimDate === todayKey;
 
-    if (!Number.isFinite(cleanAmount) || cleanAmount < 100) {
-      return { ok: false, message: 'Minimum deposit request is ₹100.' };
+    let nextDay = 1;
+    if (claimedToday) {
+      nextDay = Math.max(1, currentState.loginStreak || 1);
+    } else if (currentState.lastDailyClaimDate === yesterdayKey && currentState.loginStreak < 7) {
+      nextDay = currentState.loginStreak + 1;
+    } else {
+      nextDay = 1;
     }
-    if (!cleanRef || cleanRef.length < 4) {
-      return { ok: false, message: 'Enter a valid UTR / Transaction Reference (min 4 characters).' };
-    }
-
-    if (appConfig.paymentMode === 'api' && appConfig.apiBaseUrl) {
-      try {
-        const res = await callBackendAdapter('/wallet/deposit', {
-          amount: cleanAmount,
-          method: cleanMethod,
-          reference: cleanRef,
-          userId: currentState.session.userId,
-        });
-        if (res && typeof res.balance === 'number') {
-          commitState((prev) => ({
-            ...prev,
-            balance: roundCredits(res.balance),
-          }));
-          return res;
-        }
-      } catch (err) {
-        return {
-          ok: false,
-          message: err instanceof Error ? err.message : 'Backend deposit request failed.',
-        };
-      }
-    }
-
-    const tx = {
-      id: `dep-${Date.now()}`,
-      kind: 'deposit',
-      method: cleanMethod,
-      amount: cleanAmount,
-      reference: cleanRef,
-      status: 'Pending Verification (Demo)',
-      note: 'Demo mode: use a Vault Redeem Code for instant +₹10,000 top-up.',
-      timestamp: new Date().toISOString(),
-    };
-
-    commitState((prev) => ({
-      ...prev,
-      transactions: [tx, ...prev.transactions].slice(0, 40),
-      history: [
-        {
-          id: `${Date.now()}-dep`,
-          type: 'wallet',
-          game: 'Deposit Request',
-          stake: 0,
-          multiplier: 1,
-          payout: 0,
-          net: 0,
-          summary: `${cleanMethod} · ₹${cleanAmount.toLocaleString('en-IN')} (${cleanRef}) · Pending Verification`,
-          timestamp: tx.timestamp,
-        },
-        ...prev.history,
-      ].slice(0, appConfig.maxHistoryItems),
-    }));
 
     return {
-      ok: true,
-      transaction: tx,
-      message: `Deposit request for ₹${cleanAmount.toLocaleString('en-IN')} logged (${cleanMethod}). In Demo mode, instant balance additions come from Redeem Codes.`,
+      claimedToday,
+      currentStreak: currentState.loginStreak,
+      nextDay,
+      rewards: appConfig.dailyLoginRewards,
+      mysterySpins: currentState.mysterySpins,
     };
   },
 
-  /**
-   * Submits a Withdraw request, deducting virtual ₹ from balance and logging the request.
-   */
-  async submitWithdrawRequest({ amount, method, destination }) {
-    const cleanAmount = roundCredits(amount);
-    const cleanMethod = String(method || 'UPI').trim();
-    const cleanDest = String(destination || '').trim();
-
-    if (!Number.isFinite(cleanAmount) || cleanAmount < 100) {
-      return { ok: false, message: 'Minimum withdrawal is ₹100.' };
-    }
-    if (cleanAmount > currentState.balance) {
-      return { ok: false, message: 'Withdrawal amount exceeds your available virtual balance.' };
-    }
-    if (!cleanDest || cleanDest.length < 4) {
-      return { ok: false, message: 'Enter a valid UPI ID or Bank Account detail.' };
+  claimDailyLogin() {
+    const status = this.getDailyLoginStatus();
+    if (status.claimedToday) {
+      return { ok: false, message: 'Today’s login bonus is already claimed. Come back tomorrow!' };
     }
 
-    if (appConfig.paymentMode === 'api' && appConfig.apiBaseUrl) {
-      try {
-        const res = await callBackendAdapter('/wallet/withdraw', {
-          amount: cleanAmount,
-          method: cleanMethod,
-          destination: cleanDest,
-          userId: currentState.session.userId,
-        });
-        if (res && typeof res.balance === 'number') {
-          commitState((prev) => ({
-            ...prev,
-            balance: roundCredits(res.balance),
-          }));
-          return res;
-        }
-      } catch (err) {
-        return {
-          ok: false,
-          message: err instanceof Error ? err.message : 'Backend withdrawal failed.',
-        };
-      }
-    }
-
-    const tx = {
-      id: `wd-${Date.now()}`,
-      kind: 'withdraw',
-      method: cleanMethod,
-      amount: cleanAmount,
-      reference: cleanDest,
-      status: 'Pending Verification (Demo)',
-      note: 'Virtual Demo withdrawal request — no real money transferred.',
-      timestamp: new Date().toISOString(),
-    };
-
-    const updated = commitState((prev) => ({
-      ...prev,
-      balance: roundCredits(prev.balance - cleanAmount),
-      transactions: [tx, ...prev.transactions].slice(0, 40),
-      history: [
-        {
-          id: `${Date.now()}-wd`,
-          type: 'wallet',
-          game: 'Withdraw Request',
-          stake: cleanAmount,
-          multiplier: 0,
-          payout: 0,
-          net: -cleanAmount,
-          summary: `${cleanMethod} to ${cleanDest} · -₹${cleanAmount.toLocaleString('en-IN')} (Demo)`,
-          timestamp: tx.timestamp,
-        },
-        ...prev.history,
-      ].slice(0, appConfig.maxHistoryItems),
-    }));
-
-    return {
-      ok: true,
-      balance: updated.balance,
-      transaction: tx,
-      message: `Withdrawal request for ₹${cleanAmount.toLocaleString('en-IN')} submitted to ${cleanDest}.`,
-    };
-  },
-
-  /**
-   * Cancels a pending demo withdrawal and refunds the virtual ₹ back to wallet balance.
-   */
-  cancelPendingWithdraw(txId) {
-    const target = currentState.transactions.find(
-      (t) => t.id === txId && t.kind === 'withdraw' && t.status === 'Pending Verification (Demo)'
-    );
-    if (!target) {
-      return { ok: false, message: 'Pending withdrawal not found.' };
-    }
-
-    const updated = commitState((prev) => ({
-      ...prev,
-      balance: roundCredits(prev.balance + target.amount),
-      transactions: prev.transactions.map((t) =>
-        t.id === txId ? { ...t, status: 'Cancelled', note: 'Cancelled and refunded to virtual balance.' } : t
-      ),
-      history: [
-        {
-          id: `${Date.now()}-wd-cancel`,
-          type: 'wallet',
-          game: 'Withdraw Cancelled',
-          stake: 0,
-          multiplier: 1,
-          payout: target.amount,
-          net: target.amount,
-          summary: `Refunded ₹${target.amount.toLocaleString('en-IN')} (${target.reference})`,
-          timestamp: new Date().toISOString(),
-        },
-        ...prev.history,
-      ].slice(0, appConfig.maxHistoryItems),
-    }));
-
-    return { ok: true, balance: updated.balance };
-  },
-
-  /**
-   * Normalizes and redeems one of the 1,000 deterministic single-use codes.
-   */
-  async redeemCode(rawCode) {
-    const normalized = String(rawCode || '')
-      .trim()
-      .toUpperCase()
-      .replace(/\s+/g, '');
-
-    if (!normalized) {
-      return { ok: false, balance: currentState.balance, message: 'Please enter a redeem code.' };
-    }
-
-    if (!CODE_PATTERN.test(normalized)) {
-      return {
-        ok: false,
-        balance: currentState.balance,
-        message: 'Invalid format. Codes follow CF-XXXX-XXXX.',
-      };
-    }
-
-    if (appConfig.paymentMode === 'api' && appConfig.apiBaseUrl) {
-      try {
-        const apiResult = await callBackendAdapter('/wallet/redeem', {
-          code: normalized,
-          userId: currentState.session.userId,
-        });
-        if (apiResult && typeof apiResult.balance === 'number') {
-          commitState((prev) => ({
-            ...prev,
-            balance: roundCredits(apiResult.balance),
-            redeemedCodes: {
-              ...prev.redeemedCodes,
-              [normalized]: new Date().toISOString(),
-            },
-          }));
-          return apiResult;
-        }
-      } catch (err) {
-        return {
-          ok: false,
-          balance: currentState.balance,
-          message: err instanceof Error ? err.message : 'Backend redeem failed.',
-        };
-      }
-    }
-
-    const validSet = getCodeSet();
-    if (!validSet.has(normalized)) {
-      return {
-        ok: false,
-        balance: currentState.balance,
-        message: 'Code not recognized. Check the Owner Code Vault for valid codes.',
-      };
-    }
-
-    const globalRedeemed = readGlobalRedeemed();
-    if (globalRedeemed[normalized] || currentState.redeemedCodes[normalized]) {
-      return {
-        ok: false,
-        balance: currentState.balance,
-        message: 'This code has already been redeemed.',
-      };
-    }
-
+    const dayIndex = status.nextDay - 1;
+    const reward = appConfig.dailyLoginRewards[dayIndex] || 20;
+    const isDay7 = status.nextDay === 7;
+    const todayKey = getLocalDateKey();
     const nowIso = new Date().toISOString();
-    const reward = appConfig.redeemAmount;
-
-    const depositTx = {
-      id: `dep-code-${Date.now()}`,
-      kind: 'deposit',
-      method: 'Vault Redeem Code',
-      amount: reward,
-      reference: normalized,
-      status: 'Completed (Demo)',
-      note: 'Instant virtual voucher deposit',
-      timestamp: nowIso,
-    };
 
     const updated = commitState((prev) => ({
       ...prev,
-      balance: roundCredits(prev.balance + reward),
-      redeemedCodes: {
-        ...prev.redeemedCodes,
-        [normalized]: nowIso,
-      },
-      transactions: [depositTx, ...prev.transactions].slice(0, 40),
+      balance: roundAmount(prev.balance + reward),
+      loginStreak: status.nextDay,
+      lastDailyClaimDate: todayKey,
+      mysterySpins: prev.mysterySpins + (isDay7 ? 1 : 0),
       history: [
         {
-          id: `${Date.now()}-redeem`,
-          type: 'redeem',
-          game: 'Redeem Code',
+          id: `${Date.now()}-daily`,
+          type: 'promo',
+          game: 'Daily Login',
           stake: 0,
           multiplier: 1,
           payout: reward,
           net: reward,
-          summary: `Redeemed ${normalized}`,
+          summary: isDay7
+            ? `Day 7 Streak · +₹${reward} & +1 Mystery Spin`
+            : `Day ${status.nextDay} Login Bonus · +₹${reward}`,
           timestamp: nowIso,
         },
         ...prev.history,
@@ -786,53 +566,213 @@ export const walletService = {
 
     return {
       ok: true,
-      code: normalized,
-      amount: reward,
+      day: status.nextDay,
+      reward,
+      unlockedSpin: isDay7,
       balance: updated.balance,
-      message: `Added ₹${reward.toLocaleString('en-IN')} Demo Credits to your wallet.`,
+      message: isDay7
+        ? `Day 7 claimed! +₹${reward} and 1 Mystery Spin unlocked!`
+        : `Day ${status.nextDay} claimed! +₹${reward} added to your balance.`,
     };
   },
 
-  verifyAdminPin(pinInput) {
-    return String(pinInput || '').trim() === appConfig.adminPin;
-  },
+  spinMysteryWheel() {
+    if (currentState.mysterySpins < 1) {
+      return { ok: false, message: 'No Mystery Spins available. Reach Day 7 Daily Login to unlock one!' };
+    }
 
-  getVaultCodes() {
-    const codes = generateDeterministicCodes();
-    const redeemed = { ...readGlobalRedeemed(), ...currentState.redeemedCodes };
-    return codes.map((code, index) => ({
-      index: index + 1,
-      code,
-      amount: appConfig.redeemAmount,
-      status: redeemed[code] ? 'used' : 'unused',
-      redeemedAt: redeemed[code] || null,
-    }));
-  },
+    const prizeIdx = cryptoRandomInt(MYSTERY_WHEEL_PRIZES.length);
+    const prize = MYSTERY_WHEEL_PRIZES[prizeIdx];
+    const nowIso = new Date().toISOString();
 
-  exportVaultCsv() {
-    const rows = ['Index,Code,Amount_INR_Demo,Status,Redeemed_At'];
-    this.getVaultCodes().forEach((item) => {
-      rows.push(
-        `${item.index},${item.code},${item.amount},${item.status},${item.redeemedAt ? item.redeemedAt : ''}`
-      );
+    const updated = commitState((prev) => {
+      const base = {
+        ...prev,
+        mysterySpins: Math.max(0, prev.mysterySpins - 1),
+      };
+
+      if (prize.type === 'xp') {
+        const withLog = {
+          ...base,
+          history: [
+            {
+              id: `${Date.now()}-mspin`,
+              type: 'promo',
+              game: 'Mystery Spin',
+              stake: 0,
+              multiplier: 1,
+              payout: 0,
+              net: 0,
+              summary: `Day-7 Mystery Spin · +${prize.amount} XP`,
+              timestamp: nowIso,
+            },
+            ...base.history,
+          ].slice(0, appConfig.maxHistoryItems),
+        };
+        return applyXpProgression(withLog, prize.amount, nowIso);
+      }
+
+      return {
+        ...base,
+        balance: roundAmount(base.balance + prize.amount),
+        history: [
+          {
+            id: `${Date.now()}-mspin`,
+            type: 'promo',
+            game: 'Mystery Spin',
+            stake: 0,
+            multiplier: 1,
+            payout: prize.amount,
+            net: prize.amount,
+            summary: `Day-7 Mystery Spin · Won ${prize.label}`,
+            timestamp: nowIso,
+          },
+          ...base.history,
+        ].slice(0, appConfig.maxHistoryItems),
+      };
     });
-    return rows.join('\n');
+
+    return {
+      ok: true,
+      prizeIdx,
+      prize,
+      balance: updated.balance,
+      mysterySpins: updated.mysterySpins,
+      message: `Mystery Spin landed on ${prize.label}!`,
+    };
   },
 
-  exportVaultTxt() {
-    const header = [
-      `${appConfig.appName} — Redeem Code Vault Export`,
-      `Total Codes: ${appConfig.totalRedeemCodes} | Value Per Code: ₹${appConfig.redeemAmount.toLocaleString('en-IN')} (Demo Credits)`,
-      `Generated: ${new Date().toISOString()}`,
-      '------------------------------------------------------------',
-    ];
-    const lines = this.getVaultCodes().map(
-      (item) =>
-        `${String(item.index).padStart(4, '0')} | ${item.code} | ₹${item.amount.toLocaleString('en-IN')} | ${item.status.toUpperCase()}${
-          item.redeemedAt ? ` (${item.redeemedAt})` : ''
-        }`
-    );
-    return [...header, ...lines].join('\n');
+  redeemOneTimeReferralCode({ code, inviteeContact }) {
+    const cleanCode = String(code || '').trim().toUpperCase();
+    const cleanInvitee = String(inviteeContact || '').trim();
+
+    if (!cleanCode) {
+      return { ok: false, message: 'Enter the one-time referral code from Promotion.' };
+    }
+
+    if (currentState.usedOneTimeRefCodes.includes(cleanCode)) {
+      return { ok: false, message: 'This referral code was already used and deleted.' };
+    }
+
+    if (!currentState.promoJoinReferralCode || cleanCode !== currentState.promoJoinReferralCode) {
+      return { ok: false, message: 'Invalid referral code. Check your active code in Promotion.' };
+    }
+
+    if (!cleanInvitee || cleanInvitee.length < 4) {
+      return { ok: false, message: 'Enter your joined friend’s email or 10-digit phone number.' };
+    }
+
+    const reward = appConfig.referralRewardAmount;
+    const nowIso = new Date().toISOString();
+    const referralEntry = {
+      id: `ref-${Date.now()}`,
+      inviteeContact: `${cleanInvitee} (${cleanCode})`,
+      status: 'verified',
+      rewardAmount: reward,
+      timestamp: nowIso,
+    };
+
+    const updated = commitState((prev) => ({
+      ...prev,
+      balance: roundAmount(prev.balance + reward),
+      promoJoinReferralCode: null,
+      usedOneTimeRefCodes: [...prev.usedOneTimeRefCodes, cleanCode],
+      referrals: [referralEntry, ...prev.referrals].slice(0, 50),
+      history: [
+        {
+          id: `${Date.now()}-ref`,
+          type: 'referral',
+          game: 'Refer & Earn',
+          stake: 0,
+          multiplier: 1,
+          payout: reward,
+          net: reward,
+          summary: `One-time referral (${cleanCode}) · +₹${reward.toLocaleString('en-IN')}`,
+          timestamp: nowIso,
+        },
+        ...prev.history,
+      ].slice(0, appConfig.maxHistoryItems),
+    }));
+
+    return {
+      ok: true,
+      balance: updated.balance,
+      referral: referralEntry,
+      message: `Code ${cleanCode} redeemed! +₹${reward.toLocaleString('en-IN')} added and code deleted.`,
+    };
+  },
+
+  claimPromoCode(rawCode) {
+    const normalized = String(rawCode || '').trim().toUpperCase();
+    if (!normalized) {
+      return { ok: false, message: 'Enter a promo code (e.g. WELCOME50 or ARENA75).' };
+    }
+    const reward = PROMO_CATALOG[normalized];
+    if (!reward) {
+      return { ok: false, message: 'Promo code not recognized. Check the available promo code list.' };
+    }
+    if (currentState.claimedPromos[normalized]) {
+      return { ok: false, message: 'This promo code has already been claimed.' };
+    }
+
+    const nowIso = new Date().toISOString();
+    const updated = commitState((prev) => ({
+      ...prev,
+      balance: roundAmount(prev.balance + reward),
+      claimedPromos: { ...prev.claimedPromos, [normalized]: nowIso },
+      history: [
+        {
+          id: `${Date.now()}-promo`,
+          type: 'promo',
+          game: 'Promo Bonus',
+          stake: 0,
+          multiplier: 1,
+          payout: reward,
+          net: reward,
+          summary: `Claimed promo ${normalized} · +₹${reward}`,
+          timestamp: nowIso,
+        },
+        ...prev.history,
+      ].slice(0, appConfig.maxHistoryItems),
+    }));
+
+    return {
+      ok: true,
+      balance: updated.balance,
+      message: `Added ₹${reward.toLocaleString('en-IN')} from ${normalized}.`,
+    };
+  },
+
+  claimMissionReward(missionId, rewardAmount, label) {
+    if (currentState.claimedMissions[missionId]) {
+      return { ok: false, message: 'Task reward already claimed.' };
+    }
+    const safeReward = Math.min(99, Math.max(1, Math.floor(rewardAmount)));
+    const nowIso = new Date().toISOString();
+    const updated = commitState((prev) => ({
+      ...prev,
+      balance: roundAmount(prev.balance + safeReward),
+      claimedMissions: { ...prev.claimedMissions, [missionId]: nowIso },
+      history: [
+        {
+          id: `${Date.now()}-mission`,
+          type: 'promo',
+          game: 'Promotion Task',
+          stake: 0,
+          multiplier: 1,
+          payout: safeReward,
+          net: safeReward,
+          summary: `${label} · +₹${safeReward}`,
+          timestamp: nowIso,
+        },
+        ...prev.history,
+      ].slice(0, appConfig.maxHistoryItems),
+    }));
+    return {
+      ok: true,
+      balance: updated.balance,
+      message: `Task claimed! +₹${safeReward.toLocaleString('en-IN')} added.`,
+    };
   },
 };
 

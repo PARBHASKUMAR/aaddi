@@ -1,20 +1,20 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Flame, HelpCircle, Rocket, Users } from 'lucide-react';
+import { Minus, Plane, Plus, Users } from 'lucide-react';
 import { appConfig } from '../../config/appConfig.js';
 import { walletService } from '../../services/walletService.js';
-import { formatCredits } from '../../types/arena';
+import { formatRupees } from '../../types/arena';
 import { cryptoInt, cryptoIntRange, cryptoShuffle, cryptoUniform } from '../../utils/cryptoRng';
 import { soundFx } from '../../utils/soundFx';
-import { StakeControls } from '../StakeControls';
 
 interface CrashGameProps {
   balance: number;
   crashHistory: number[];
   isActive: boolean;
-  onGoToRedeem?: () => void;
+  onGoToRefer?: () => void;
 }
 
-type LiveCrashPhase = 'BOARDING' | 'FLYING' | 'CRASHED';
+type LiveCrashPhase = 'BOARDING' | 'FLYING';
+type BetsFeedTab = 'all' | 'mine';
 
 interface SimulatedPlayer {
   id: string;
@@ -26,7 +26,8 @@ interface SimulatedPlayer {
   payout?: number;
 }
 
-interface UserRoundBet {
+interface SlotActiveBet {
+  slotIndex: 0 | 1;
   roundId: number;
   stake: number;
   autoCashOutEnabled: boolean;
@@ -36,60 +37,55 @@ interface UserRoundBet {
   payout?: number;
 }
 
-const CYCLE_MS = appConfig.crashCycleDurationSec * 1000;
-const BOARDING_MS = appConfig.crashBoardingDurationSec * 1000;
-const GROWTH_RATE = 0.18; // M(t) = exp(0.18 * t): 2x at 3.85s, 10x at 12.8s, 50x at 21.7s
+interface SlotUiState {
+  tab: 'bet' | 'auto';
+  stake: number;
+  autoCashOutEnabled: boolean;
+  autoCashOutInput: string;
+  error: string | null;
+  isJoining: boolean;
+}
+
+const BOARDING_MS = appConfig.crashBoardingDurationSec * 1000; // 12,000 ms
+const BASE_GROWTH_RATE = 0.21;
+const QUICK_CHIPS = [10, 100, 500, 1000];
 
 const SIMULATED_HANDLES = [
-  'ApexPilot',
-  'Nova_88',
-  'KestrelX',
-  'OrionDrift',
-  'Vega_42',
-  'PulseRunner',
-  'Zephyr9',
-  'HeliosAir',
-  'Astra_77',
-  'CobaltJet',
-  'Solstice',
-  'EchoVector',
-  'Titan_04',
-  'ZenithOps',
-  'LyraFlight',
-  'Falcon_21',
-  'NebulaK',
-  'Quasar_15',
-  'Stratos',
-  'Aether_63',
-  'DeltaWing',
-  'Mirage_11',
-  'NimbusPro',
-  'AtlasCrew',
+  '1***8',
+  '1***2',
+  '1***6',
+  '1***1',
+  '1***5',
+  '1***4',
+  '1***7',
+  '1***9',
+  '1***0',
+  '2***4',
+  '2***8',
+  '3***2',
+  '4***9',
+  '5***3',
+  '6***1',
+  '7***5',
 ];
 
-/**
- * Unpredictable crash point generated strictly via crypto.getRandomValues().
- * Inverse-uniform distribution with 2% edge, capped at 50.00x so every flight
- * resolves cleanly within the 22s live window of the 30s synchronized loop.
- */
 function rollCryptoCrashPoint(): number {
   const u = cryptoUniform();
-  const safeU = Math.min(u, 0.9804);
+  const safeU = Math.min(u, 0.99804);
   const raw = 0.98 / (1 - safeU);
   const floored = Math.floor(raw * 100) / 100;
-  return Math.max(1.0, Math.min(50.0, floored));
+  return Math.max(1.0, Math.min(500.0, floored));
 }
 
 function generateSimulatedPlayers(): SimulatedPlayer[] {
-  const count = cryptoIntRange(14, 22);
+  const count = cryptoIntRange(12, 16);
   const handles = cryptoShuffle(SIMULATED_HANDLES).slice(0, count);
-  const stakes = [50, 100, 150, 250, 400, 500, 750, 1000, 1500, 2000];
+  const stakes = [100, 250, 500, 1000, 2500, 4800, 6500, 8000];
 
   return handles.map((handle, idx) => {
     const stake = stakes[cryptoInt(stakes.length)];
-    // Varied realistic exit targets between 1.18x and 8.50x
     const r = cryptoUniform();
-    const target = Math.max(1.15, Math.round((1.15 + Math.pow(r, 1.8) * 7.5) * 100) / 100);
+    const target = Math.max(1.12, Math.round((1.12 + Math.pow(r, 2.2) * 14) * 100) / 100);
     return {
       id: `sim-${idx}-${handle}`,
       handle,
@@ -100,40 +96,41 @@ function generateSimulatedPlayers(): SimulatedPlayer[] {
   });
 }
 
-export const CrashGame: React.FC<CrashGameProps> = ({ balance, crashHistory, isActive, onGoToRedeem }) => {
-  const [stake, setStake] = useState<string>('100');
-  const [autoCashOutEnabled, setAutoCashOutEnabled] = useState<boolean>(false);
-  const [autoCashOutInput, setAutoCashOutInput] = useState<string>('2.00');
-  const [stakeError, setStakeError] = useState<string | null>(null);
+export const CrashGame: React.FC<CrashGameProps> = ({ crashHistory, isActive, onGoToRefer }) => {
+  const [slotsUi, setSlotsUi] = useState<[SlotUiState, SlotUiState]>([
+    { tab: 'bet', stake: 100, autoCashOutEnabled: false, autoCashOutInput: '2.00', error: null, isJoining: false },
+    { tab: 'bet', stake: 100, autoCashOutEnabled: false, autoCashOutInput: '5.00', error: null, isJoining: false },
+  ]);
+  const [slotBets, setSlotBets] = useState<[SlotActiveBet | null, SlotActiveBet | null]>([null, null]);
+  const [feedTab, setFeedTab] = useState<BetsFeedTab>('all');
 
-  const [roundId, setRoundId] = useState<number>(() => Math.floor(Date.now() / CYCLE_MS));
+  const [roundId, setRoundId] = useState<number>(1001);
   const [phase, setPhase] = useState<LiveCrashPhase>('BOARDING');
   const [countdownSec, setCountdownSec] = useState<number>(appConfig.crashBoardingDurationSec);
-  const [nextRoundSec, setNextRoundSec] = useState<number>(0);
   const [multiplier, setMultiplier] = useState<number>(1.0);
-  const [crashPoint, setCrashPoint] = useState<number>(1.0);
-  const [explosionAgeMs, setExplosionAgeMs] = useState<number>(0);
+  const [lastCrashBadge, setLastCrashBadge] = useState<{ mult: number; atMs: number } | null>(null);
 
-  const [userBet, setUserBet] = useState<UserRoundBet | null>(null);
+  const [myRecentBets, setMyRecentBets] = useState<SlotActiveBet[]>([]);
   const [simPlayers, setSimPlayers] = useState<SimulatedPlayer[]>(() => generateSimulatedPlayers());
-  const [isJoining, setIsJoining] = useState(false);
 
-  const activeRoundRef = useRef<{
+  const engineRef = useRef<{
     roundId: number;
+    phase: LiveCrashPhase;
+    phaseStartMs: number;
     crashPoint: number;
-    settledCrash: boolean;
-    launchedSoundPlayed: boolean;
+    launchedSound: boolean;
   }>({
-    roundId: Math.floor(Date.now() / CYCLE_MS),
+    roundId: 1001,
+    phase: 'BOARDING',
+    phaseStartMs: Date.now(),
     crashPoint: rollCryptoCrashPoint(),
-    settledCrash: false,
-    launchedSoundPlayed: false,
+    launchedSound: false,
   });
 
   const isActiveRef = useRef(isActive);
   isActiveRef.current = isActive;
-  const userBetRef = useRef<UserRoundBet | null>(userBet);
-  userBetRef.current = userBet;
+  const slotBetsRef = useRef<[SlotActiveBet | null, SlotActiveBet | null]>(slotBets);
+  slotBetsRef.current = slotBets;
   const simPlayersRef = useRef<SimulatedPlayer[]>(simPlayers);
   simPlayersRef.current = simPlayers;
 
@@ -142,69 +139,46 @@ export const CrashGame: React.FC<CrashGameProps> = ({ balance, crashHistory, isA
 
     const frame = () => {
       const now = Date.now();
-      const currentRoundId = Math.floor(now / CYCLE_MS);
-      const elapsedMs = now % CYCLE_MS;
+      const eng = engineRef.current;
 
-      // Transition into a fresh 30-second synchronized round
-      if (activeRoundRef.current.roundId !== currentRoundId) {
-        const freshCrash = rollCryptoCrashPoint();
-        activeRoundRef.current = {
-          roundId: currentRoundId,
-          crashPoint: freshCrash,
-          settledCrash: false,
-          launchedSoundPlayed: false,
-        };
-
-        const freshPlayers = generateSimulatedPlayers();
-        simPlayersRef.current = freshPlayers;
-        setSimPlayers(freshPlayers);
-        setRoundId(currentRoundId);
-        setCrashPoint(freshCrash);
-        setExplosionAgeMs(0);
-
-        if (userBetRef.current && userBetRef.current.roundId !== currentRoundId) {
-          userBetRef.current = null;
-          setUserBet(null);
-        }
-      }
-
-      const round = activeRoundRef.current;
-      const remainingCycleSec = Math.max(0, (CYCLE_MS - elapsedMs) / 1000);
-      setNextRoundSec(remainingCycleSec);
-
-      if (elapsedMs < BOARDING_MS) {
+      if (eng.phase === 'BOARDING') {
+        const elapsed = now - eng.phaseStartMs;
+        const remaining = Math.max(0, (BOARDING_MS - elapsed) / 1000);
+        setCountdownSec(remaining);
         setPhase('BOARDING');
-        setCountdownSec(Math.max(0, (BOARDING_MS - elapsedMs) / 1000));
         setMultiplier(1.0);
-        setExplosionAgeMs(0);
+
+        if (elapsed >= BOARDING_MS) {
+          eng.phase = 'FLYING';
+          eng.phaseStartMs = now;
+          eng.launchedSound = false;
+          setPhase('FLYING');
+        }
       } else {
-        const flightElapsedSec = (elapsedMs - BOARDING_MS) / 1000;
-        const liveMult = Math.floor(Math.exp(GROWTH_RATE * flightElapsedSec) * 100) / 100;
-        const crashDurationSec = Math.log(Math.max(1, round.crashPoint)) / GROWTH_RATE;
-        const crashElapsedMs = BOARDING_MS + crashDurationSec * 1000;
+        const flightSec = (now - eng.phaseStartMs) / 1000;
+        // Exponential climb accelerating smoothly so up to 500x stays thrilling
+        const liveMult = Math.min(500.0, Math.floor(Math.exp(BASE_GROWTH_RATE * flightSec) * 100) / 100);
 
-        if (elapsedMs < crashElapsedMs && liveMult < round.crashPoint) {
-          if (!round.launchedSoundPlayed) {
-            round.launchedSoundPlayed = true;
-            if (isActiveRef.current) {
-              soundFx.launch();
-            }
+        if (!eng.launchedSound) {
+          eng.launchedSound = true;
+          if (isActiveRef.current) {
+            soundFx.launch();
           }
+        }
 
+        if (liveMult < eng.crashPoint && liveMult < 500.0) {
           setPhase('FLYING');
           setMultiplier(liveMult);
 
-          // Update simulated player cash-outs organically
           let simChanged = false;
           const updatedSims = simPlayersRef.current.map((player) => {
             if (player.status === 'flying' && liveMult >= player.targetMultiplier) {
               simChanged = true;
-              const winPayout = Math.round(player.stake * player.targetMultiplier * 100) / 100;
               return {
                 ...player,
                 status: 'cashed' as const,
                 cashedAt: player.targetMultiplier,
-                payout: winPayout,
+                payout: Math.round(player.stake * player.targetMultiplier * 100) / 100,
               };
             }
             return player;
@@ -214,75 +188,100 @@ export const CrashGame: React.FC<CrashGameProps> = ({ balance, crashHistory, isA
             setSimPlayers(updatedSims);
           }
 
-          // Check player Auto Cash-Out
-          const activeBet = userBetRef.current;
-          if (
-            activeBet &&
-            activeBet.roundId === currentRoundId &&
-            activeBet.status === 'flying' &&
-            activeBet.autoCashOutEnabled &&
-            liveMult >= activeBet.autoCashOutTarget
-          ) {
-            const lockedMult = activeBet.autoCashOutTarget;
-            const payout = Math.round(activeBet.stake * lockedMult * 100) / 100;
-            const updatedBet: UserRoundBet = {
-              ...activeBet,
-              status: 'cashed',
-              cashedAt: lockedMult,
-              payout,
-            };
-            userBetRef.current = updatedBet;
-            setUserBet(updatedBet);
+          // Check Auto Cash-Out on Slot 1 & Slot 2
+          const currentSlots = [...slotBetsRef.current] as [SlotActiveBet | null, SlotActiveBet | null];
+          let slotChanged = false;
+          const newlySettled: SlotActiveBet[] = [];
 
-            walletService.creditPayout(payout);
-            walletService.recordHistory({
-              type: 'game',
-              game: 'Crash',
-              stake: activeBet.stake,
-              multiplier: lockedMult,
-              payout,
-              summary: `Round #${currentRoundId % 10000} · Auto Cashed Out @ ${lockedMult.toFixed(2)}×`,
-            });
+          for (let i = 0; i < 2; i += 1) {
+            const activeBet = currentSlots[i];
+            if (
+              activeBet &&
+              activeBet.roundId === eng.roundId &&
+              activeBet.status === 'flying' &&
+              activeBet.autoCashOutEnabled &&
+              liveMult >= activeBet.autoCashOutTarget
+            ) {
+              slotChanged = true;
+              const lockedMult = activeBet.autoCashOutTarget;
+              const payout = Math.round(activeBet.stake * lockedMult * 100) / 100;
+              const updatedBet: SlotActiveBet = {
+                ...activeBet,
+                status: 'cashed',
+                cashedAt: lockedMult,
+                payout,
+              };
+              currentSlots[i] = updatedBet;
+              newlySettled.push(updatedBet);
+
+              walletService.creditPayout(payout);
+              walletService.recordHistory({
+                type: 'game',
+                game: 'Sky Aviator',
+                stake: activeBet.stake,
+                multiplier: lockedMult,
+                payout,
+                summary: `Slot ${i + 1} · Auto Cashed Out @ ${lockedMult.toFixed(2)}×`,
+              });
+            }
+          }
+
+          if (slotChanged) {
+            slotBetsRef.current = currentSlots;
+            setSlotBets(currentSlots);
+            setMyRecentBets((prev) => [...newlySettled, ...prev].slice(0, 14));
             if (isActiveRef.current) {
               soundFx.cashOut();
             }
           }
         } else {
-          // Crashed state until end of 30s synchronized loop
-          setPhase('CRASHED');
-          setMultiplier(round.crashPoint);
-          setExplosionAgeMs(Math.max(0, elapsedMs - crashElapsedMs));
+          // CRASHED -> settle immediately & start 12-second betting countdown loop without blocking!
+          const crashedMult = eng.crashPoint;
+          walletService.pushCrashMultiplier(crashedMult);
 
-          if (!round.settledCrash) {
-            round.settledCrash = true;
-            walletService.pushCrashMultiplier(round.crashPoint);
-
-            const crashedSims = simPlayersRef.current.map((player) =>
-              player.status === 'flying' ? { ...player, status: 'crashed' as const } : player
-            );
-            simPlayersRef.current = crashedSims;
-            setSimPlayers(crashedSims);
-
-            const activeBet = userBetRef.current;
-            if (activeBet && activeBet.roundId === currentRoundId && activeBet.status === 'flying') {
-              const lostBet: UserRoundBet = { ...activeBet, status: 'crashed', payout: 0 };
-              userBetRef.current = lostBet;
-              setUserBet(lostBet);
-
+          const currentSlots = [...slotBetsRef.current] as [SlotActiveBet | null, SlotActiveBet | null];
+          const lostList: SlotActiveBet[] = [];
+          for (let i = 0; i < 2; i += 1) {
+            const activeBet = currentSlots[i];
+            if (activeBet && activeBet.roundId === eng.roundId && activeBet.status === 'flying') {
+              const lostBet: SlotActiveBet = { ...activeBet, status: 'crashed', payout: 0 };
+              lostList.push(lostBet);
               walletService.recordHistory({
                 type: 'game',
-                game: 'Crash',
+                game: 'Sky Aviator',
                 stake: activeBet.stake,
                 multiplier: 0,
                 payout: 0,
-                summary: `Round #${currentRoundId % 10000} · Crashed @ ${round.crashPoint.toFixed(2)}×`,
+                summary: `Slot ${i + 1} · Flew away @ ${crashedMult.toFixed(2)}×`,
               });
             }
-
-            if (isActiveRef.current && elapsedMs - crashElapsedMs < 400) {
-              soundFx.crash();
-            }
           }
+          if (lostList.length > 0) {
+            setMyRecentBets((prev) => [...lostList, ...prev].slice(0, 14));
+          }
+
+          if (isActiveRef.current) {
+            soundFx.crash();
+          }
+
+          const nextRoundId = eng.roundId + 1;
+          eng.roundId = nextRoundId;
+          eng.phase = 'BOARDING';
+          eng.phaseStartMs = now;
+          eng.crashPoint = rollCryptoCrashPoint();
+          eng.launchedSound = false;
+
+          const freshPlayers = generateSimulatedPlayers();
+          simPlayersRef.current = freshPlayers;
+          setSimPlayers(freshPlayers);
+
+          slotBetsRef.current = [null, null];
+          setSlotBets([null, null]);
+          setRoundId(nextRoundId);
+          setPhase('BOARDING');
+          setCountdownSec(appConfig.crashBoardingDurationSec);
+          setMultiplier(1.0);
+          setLastCrashBadge({ mult: crashedMult, atMs: now });
         }
       }
 
@@ -293,40 +292,54 @@ export const CrashGame: React.FC<CrashGameProps> = ({ balance, crashHistory, isA
     return () => cancelAnimationFrame(rafId);
   }, []);
 
-  const handleJoinRound = () => {
-    if (isJoining || phase !== 'BOARDING') return;
-    if (userBet && userBet.roundId === roundId) return;
+  const updateSlotUi = (slotIndex: 0 | 1, patch: Partial<SlotUiState>) => {
+    setSlotsUi((prev) => {
+      const copy: [SlotUiState, SlotUiState] = [{ ...prev[0] }, { ...prev[1] }];
+      copy[slotIndex] = { ...copy[slotIndex], ...patch };
+      return copy;
+    });
+  };
 
-    setStakeError(null);
-    const parsedAuto = Number(autoCashOutInput);
-    if (autoCashOutEnabled && (!Number.isFinite(parsedAuto) || parsedAuto < 1.01)) {
-      setStakeError('Auto Cash-Out target must be 1.01× or higher.');
+  const handleJoinSlot = (slotIndex: 0 | 1) => {
+    const slotUi = slotsUi[slotIndex];
+    const existingBet = slotBetsRef.current[slotIndex];
+    if (slotUi.isJoining || phase !== 'BOARDING') return;
+    if (existingBet && existingBet.roundId === roundId) return;
+
+    updateSlotUi(slotIndex, { error: null });
+    const parsedAuto = Number(slotUi.autoCashOutInput);
+    if (slotUi.autoCashOutEnabled && (!Number.isFinite(parsedAuto) || parsedAuto < 1.01 || parsedAuto > 500)) {
+      updateSlotUi(slotIndex, { error: 'Auto target: 1.01× – 500×' });
       return;
     }
 
-    setIsJoining(true);
-    const res = walletService.placeStake(Number(stake));
+    updateSlotUi(slotIndex, { isJoining: true });
+    const res = walletService.placeStake(slotUi.stake);
     if (!res.ok) {
-      setStakeError(res.error || 'Invalid stake.');
-      setIsJoining(false);
+      updateSlotUi(slotIndex, { error: res.error || 'Insufficient balance.', isJoining: false });
       return;
     }
 
     soundFx.click();
-    const bet: UserRoundBet = {
+    const bet: SlotActiveBet = {
+      slotIndex,
       roundId,
       stake: res.stake,
-      autoCashOutEnabled,
+      autoCashOutEnabled: slotUi.autoCashOutEnabled,
       autoCashOutTarget: Math.round(parsedAuto * 100) / 100,
       status: 'flying',
     };
-    userBetRef.current = bet;
-    setUserBet(bet);
-    window.setTimeout(() => setIsJoining(false), 160);
+
+    const nextBets = [...slotBetsRef.current] as [SlotActiveBet | null, SlotActiveBet | null];
+    nextBets[slotIndex] = bet;
+    slotBetsRef.current = nextBets;
+    setSlotBets(nextBets);
+
+    window.setTimeout(() => updateSlotUi(slotIndex, { isJoining: false }), 120);
   };
 
-  const handleManualCashOut = () => {
-    const activeBet = userBetRef.current;
+  const handleCashOutSlot = (slotIndex: 0 | 1) => {
+    const activeBet = slotBetsRef.current[slotIndex];
     if (!activeBet || activeBet.roundId !== roundId || activeBet.status !== 'flying' || phase !== 'FLYING') {
       return;
     }
@@ -334,23 +347,27 @@ export const CrashGame: React.FC<CrashGameProps> = ({ balance, crashHistory, isA
     const lockedMult = Math.max(1.0, multiplier);
     const payout = Math.round(activeBet.stake * lockedMult * 100) / 100;
 
-    const updated: UserRoundBet = {
+    const updated: SlotActiveBet = {
       ...activeBet,
       status: 'cashed',
       cashedAt: lockedMult,
       payout,
     };
-    userBetRef.current = updated;
-    setUserBet(updated);
+
+    const nextBets = [...slotBetsRef.current] as [SlotActiveBet | null, SlotActiveBet | null];
+    nextBets[slotIndex] = updated;
+    slotBetsRef.current = nextBets;
+    setSlotBets(nextBets);
+    setMyRecentBets((prev) => [updated, ...prev].slice(0, 14));
 
     walletService.creditPayout(payout);
     walletService.recordHistory({
       type: 'game',
-      game: 'Crash',
+      game: 'Sky Aviator',
       stake: activeBet.stake,
       multiplier: lockedMult,
       payout,
-      summary: `Round #${roundId % 10000} · Cashed Out @ ${lockedMult.toFixed(2)}×`,
+      summary: `Slot ${slotIndex + 1} · Cashed Out @ ${lockedMult.toFixed(2)}×`,
     });
 
     if (isActiveRef.current) {
@@ -358,468 +375,431 @@ export const CrashGame: React.FC<CrashGameProps> = ({ balance, crashHistory, isA
     }
   };
 
-  // Smooth curve position (0..1)
-  const progress = phase === 'BOARDING' ? 0 : Math.min(1, Math.log(Math.max(1, multiplier)) / Math.log(12));
-  const rocketX = 32 + progress * 324;
-  const rocketY = 192 - Math.pow(progress, 1.32) * 148;
-  const curvePath = `M 32 192 Q ${32 + progress * 175} 192 ${rocketX} ${rocketY}`;
+  const progress = phase === 'BOARDING' ? 0 : Math.min(1, Math.log(Math.max(1, multiplier)) / Math.log(40));
+  const planeX = 28 + progress * 332;
+  const planeY = 194 - Math.pow(progress, 1.28) * 150;
+  const curvePath = `M 28 194 Q ${28 + progress * 175} 194 ${planeX} ${planeY}`;
 
-  // Thrust trail particles along recent trajectory
-  const thrustParticles = useMemo(() => {
-    if (phase !== 'FLYING') return [];
-    const pts = [];
-    for (let i = 1; i <= 6; i += 1) {
-      const p = Math.max(0, progress - i * 0.032);
-      const x = 32 + p * 324;
-      const y = 192 - Math.pow(p, 1.32) * 148;
-      pts.push({ x, y, r: Math.max(1.2, 4.4 - i * 0.55), opacity: Math.max(0.15, 0.85 - i * 0.12) });
-    }
-    return pts;
-  }, [phase, progress]);
-
-  // Explosion burst rays
-  const explosionProgress = phase === 'CRASHED' ? Math.min(1, explosionAgeMs / 850) : 0;
-  const explosionShards = useMemo(() => {
-    if (phase !== 'CRASHED' || explosionProgress >= 1) return [];
-    return Array.from({ length: 10 }, (_, idx) => {
-      const angle = (idx / 10) * Math.PI * 2;
-      const dist = 8 + explosionProgress * 44;
-      return {
-        cx: rocketX + Math.cos(angle) * dist,
-        cy: rocketY + Math.sin(angle) * dist,
-        r: Math.max(1, 3.8 * (1 - explosionProgress)),
-        opacity: Math.max(0, 1 - explosionProgress),
-      };
-    });
-  }, [phase, explosionProgress, rocketX, rocketY]);
-
-  const hasJoinedCurrent = Boolean(userBet && userBet.roundId === roundId);
-  const totalActivePlayers = simPlayers.length + (hasJoinedCurrent ? 1 : 0);
+  const activeUserSlots = slotBets.filter((b): b is SlotActiveBet => Boolean(b && b.roundId === roundId));
+  const totalActivePlayers = simPlayers.length + activeUserSlots.length;
   const cashedCount =
-    simPlayers.filter((p) => p.status === 'cashed').length + (userBet?.status === 'cashed' ? 1 : 0);
+    simPlayers.filter((p) => p.status === 'cashed').length +
+    activeUserSlots.filter((b) => b.status === 'cashed').length;
+
+  const showCrashSummary = Boolean(lastCrashBadge && Date.now() - lastCrashBadge.atMs < 3500 && phase === 'BOARDING');
 
   return (
-    <div className="space-y-6">
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* Left: Synchronized Flight Canvas & History */}
-        <div className="lg:col-span-7 bg-[#121826] border border-white/10 rounded-2xl p-5 sm:p-6 space-y-5">
-          {/* Top Sync Bar + Recent Crash Chips */}
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2 text-xs text-slate-300">
-              <span className="font-mono font-semibold text-emerald-400">Live Round #{roundId % 10000}</span>
-              <span aria-hidden="true">·</span>
-              <span className="font-mono tabular-nums text-slate-400">
-                30s Sync Loop
-              </span>
-            </div>
-            <div className="text-xs font-mono tabular-nums text-slate-400">
-              {phase === 'BOARDING'
-                ? `Launching in ${countdownSec.toFixed(1)}s`
-                : `Next Boarding: ${nextRoundSec.toFixed(1)}s`}
-            </div>
-          </div>
+    <div className="space-y-4">
+      {/* Top Recent Multipliers Strip (Screenshot 4 Style) */}
+      <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+        {crashHistory.slice(0, 16).map((val, i) => (
+          <span
+            key={`${val}-${i}`}
+            className={`px-2 py-0.5 rounded-md font-mono tabular-nums text-[11px] font-bold shrink-0 ${
+              val >= 10
+                ? 'bg-fuchsia-500/20 text-fuchsia-300'
+                : val >= 2
+                ? 'bg-violet-500/20 text-violet-300'
+                : 'bg-sky-500/15 text-sky-300'
+            }`}
+          >
+            {val.toFixed(2)}x
+          </span>
+        ))}
+      </div>
 
-          <div className="flex items-center gap-2 overflow-x-auto pb-1">
-            {crashHistory.slice(0, 10).map((val, i) => (
-              <span
-                key={`${val}-${i}`}
-                className={`px-2.5 py-1 rounded-lg font-mono tabular-nums text-xs font-semibold shrink-0 border ${
-                  val >= 2
-                    ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
-                    : 'bg-rose-500/15 border-rose-500/35 text-rose-300'
-                }`}
-              >
-                {val.toFixed(2)}×
-              </span>
-            ))}
-          </div>
+      {/* Main Flight Canvas */}
+      <div className="relative rounded-2xl bg-[#090B12] border border-white/10 overflow-hidden aspect-[16/9] lg:aspect-[21/9]">
+        <svg
+          viewBox="0 0 400 225"
+          className="w-full h-full"
+          role="img"
+          aria-label={`Sky Aviator trajectory ${multiplier.toFixed(2)}x`}
+        >
+          <defs>
+            <radialGradient id="aviatorSkyGlow" cx="52%" cy="55%" r="62%">
+              <stop offset="0%" stopColor="#6b103f" stopOpacity="0.52" />
+              <stop offset="55%" stopColor="#210a1e" stopOpacity="0.45" />
+              <stop offset="100%" stopColor="#07090f" stopOpacity="1" />
+            </radialGradient>
+            <linearGradient id="aviatorCurve" x1="0%" y1="100%" x2="100%" y2="0%">
+              <stop offset="0%" stopColor="#dc2626" stopOpacity="0.65" />
+              <stop offset="100%" stopColor="#ef4444" stopOpacity="1" />
+            </linearGradient>
+            <linearGradient id="aviatorArea" x1="0%" y1="0%" x2="0%" y2="100%">
+              <stop offset="0%" stopColor="#dc2626" stopOpacity="0.48" />
+              <stop offset="100%" stopColor="#7f1d1d" stopOpacity="0.06" />
+            </linearGradient>
+          </defs>
 
-          {/* Tactical Rocket SVG Trajectory Stage */}
-          <div className="relative rounded-2xl bg-[#070A11] border border-white/10 overflow-hidden aspect-[16/10] sm:aspect-[16/9]">
-            <svg
-              viewBox="0 0 400 225"
-              className="w-full h-full"
-              role="img"
-              aria-label={`Live Crash trajectory ${multiplier.toFixed(2)}x`}
-            >
-              <defs>
-                <linearGradient id="liveCrashTrail" x1="0%" y1="100%" x2="100%" y2="0%">
-                  <stop offset="0%" stopColor="#10b981" stopOpacity="0.25" />
-                  <stop offset="65%" stopColor="#34d399" stopOpacity="0.95" />
-                  <stop offset="100%" stopColor={phase === 'CRASHED' ? '#f43f5e' : '#a7f3d0'} stopOpacity="1" />
-                </linearGradient>
-                <linearGradient id="liveCrashFill" x1="0%" y1="0%" x2="0%" y2="100%">
-                  <stop offset="0%" stopColor={phase === 'CRASHED' ? '#f43f5e' : '#10b981'} stopOpacity="0.2" />
-                  <stop offset="100%" stopColor="#070A11" stopOpacity="0" />
-                </linearGradient>
-                <linearGradient id="rocketBodyGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-                  <stop offset="0%" stopColor="#f8fafc" />
-                  <stop offset="100%" stopColor="#94a3b8" />
-                </linearGradient>
-                <linearGradient id="plasmaJet" x1="100%" y1="50%" x2="0%" y2="50%">
-                  <stop offset="0%" stopColor="#ffffff" />
-                  <stop offset="40%" stopColor="#34d399" />
-                  <stop offset="100%" stopColor="#f59e0b" stopOpacity="0" />
-                </linearGradient>
-                <filter id="glowBlur" x="-40%" y="-40%" width="180%" height="180%">
-                  <feGaussianBlur stdDeviation="2.5" result="blur" />
-                  <feMerge>
-                    <feMergeNode in="blur" />
-                    <feMergeNode in="SourceGraphic" />
-                  </feMerge>
-                </filter>
-              </defs>
+          <rect width="400" height="225" fill="url(#aviatorSkyGlow)" />
 
-              {/* Starfield */}
-              <circle cx="48" cy="34" r="1" fill="#94a3b8" opacity="0.45" />
-              <circle cx="118" cy="62" r="1.2" fill="#e2e8f0" opacity="0.35" />
-              <circle cx="212" cy="28" r="1" fill="#e2e8f0" opacity="0.55" />
-              <circle cx="322" cy="46" r="1.4" fill="#94a3b8" opacity="0.4" />
-              <circle cx="282" cy="108" r="1" fill="#94a3b8" opacity="0.3" />
-              <circle cx="76" cy="140" r="1" fill="#94a3b8" opacity="0.25" />
+          <g opacity="0.14" stroke="#f43f5e" strokeWidth="18">
+            <line x1="0" y1="225" x2="180" y2="0" />
+            <line x1="0" y1="225" x2="340" y2="0" />
+            <line x1="0" y1="225" x2="400" y2="95" />
+            <line x1="0" y1="225" x2="400" y2="175" />
+          </g>
 
-              {/* Altitude gridlines */}
-              {[54, 100, 146, 192].map((y, idx) => (
-                <g key={y}>
-                  <line x1="28" y1={y} x2="378" y2={y} stroke="#ffffff" strokeOpacity="0.06" strokeDasharray="3 4" />
-                  <text x="383" y={y + 3} fill="#64748b" fontSize="8" fontFamily="JetBrains Mono, monospace">
-                    {['10×', '5×', '2×', '1×'][idx]}
-                  </text>
-                </g>
-              ))}
+          <line x1="26" y1="16" x2="26" y2="196" stroke="#ffffff" strokeOpacity="0.1" />
+          <line x1="26" y1="196" x2="386" y2="196" stroke="#ffffff" strokeOpacity="0.1" />
 
-              {/* Area fill */}
-              {progress > 0 && <path d={`${curvePath} L ${rocketX} 192 Z`} fill="url(#liveCrashFill)" />}
+          {progress > 0 && <path d={`${curvePath} L ${planeX} 194 Z`} fill="url(#aviatorArea)" />}
 
-              {/* Glowing flight path */}
-              {phase !== 'BOARDING' && (
-                <path
-                  d={curvePath}
-                  fill="none"
-                  stroke="url(#liveCrashTrail)"
-                  strokeWidth="3.2"
-                  strokeLinecap="round"
-                  filter="url(#glowBlur)"
-                />
-              )}
+          {phase === 'FLYING' && (
+            <path d={curvePath} fill="none" stroke="url(#aviatorCurve)" strokeWidth="3.4" strokeLinecap="round" />
+          )}
 
-              {/* Glowing plasma thrust trail particles */}
-              {thrustParticles.map((pt, i) => (
-                <circle
-                  key={i}
-                  cx={pt.x}
-                  cy={pt.y}
-                  r={pt.r}
-                  fill={i % 2 === 0 ? '#34d399' : '#fbbf24'}
-                  opacity={pt.opacity}
-                  filter="url(#glowBlur)"
-                />
-              ))}
+          <g transform={`translate(${planeX}, ${planeY}) rotate(${phase === 'BOARDING' ? -8 : -16})`}>
+            <polygon points="-14,-2 -19,-11 -9,-4" fill="#ef4444" />
+            <path d="M -16 -3 L 8 -5 Q 19 -1 18 3 L -15 4 Z" fill="#dc2626" stroke="#fecdd3" strokeWidth="0.8" />
+            <path d="M -4 -4 L 7 -13 L 12 -4 Z" fill="#f87171" />
+            <path d="M -2 3 L 4 10 L 9 3 Z" fill="#b91c1c" />
+            <ellipse cx="6" cy="-1.5" rx="4" ry="2.2" fill="#0f172a" stroke="#fecdd3" strokeWidth="0.8" />
+          </g>
+        </svg>
 
-              {/* Tactical Rocket Model */}
-              {phase !== 'CRASHED' && (
-                <g transform={`translate(${rocketX}, ${rocketY}) rotate(${phase === 'BOARDING' ? -18 : -30})`}>
-                  {phase === 'FLYING' && (
-                    <>
-                      <ellipse cx="-20" cy="0" rx="16" ry="5.5" fill="url(#plasmaJet)" filter="url(#glowBlur)" />
-                      <ellipse cx="-14" cy="0" rx="8" ry="2.6" fill="#ecfdf5" opacity="0.9" />
-                    </>
-                  )}
-                  {/* Swept delta fins */}
-                  <polygon points="-8,-4 -15,-11 -3,-5" fill="#10b981" />
-                  <polygon points="-8,4 -15,11 -3,5" fill="#10b981" />
-                  {/* Fuselage */}
-                  <path
-                    d="M -10 -5 L 6 -5 Q 15 0 6 5 L -10 5 Z"
-                    fill="url(#rocketBodyGrad)"
-                  />
-                  {/* Nose cone accent */}
-                  <path d="M 5 -4.5 Q 16 0 5 4.5 Z" fill="#10b981" />
-                  {/* Cockpit viewport */}
-                  <circle cx="2" cy="0" r="2.2" fill="#0f172a" stroke="#34d399" strokeWidth="1" />
-                </g>
-              )}
-
-              {/* Crash Explosion Animation */}
-              {phase === 'CRASHED' && (
-                <g>
-                  <circle
-                    cx={rocketX}
-                    cy={rocketY}
-                    r={10 + explosionProgress * 38}
-                    fill="none"
-                    stroke="#f43f5e"
-                    strokeWidth={Math.max(0.5, 3 * (1 - explosionProgress))}
-                    opacity={Math.max(0, 1 - explosionProgress)}
-                  />
-                  <circle
-                    cx={rocketX}
-                    cy={rocketY}
-                    r={6 + explosionProgress * 22}
-                    fill="#fb923c"
-                    opacity={Math.max(0, 0.55 * (1 - explosionProgress))}
-                    filter="url(#glowBlur)"
-                  />
-                  {explosionShards.map((shard, idx) => (
-                    <circle
-                      key={idx}
-                      cx={shard.cx}
-                      cy={shard.cy}
-                      r={shard.r}
-                      fill={idx % 2 === 0 ? '#f43f5e' : '#fbbf24'}
-                      opacity={shard.opacity}
-                    />
-                  ))}
-                </g>
-              )}
-            </svg>
-
-            {/* Center Telemetry Overlay */}
-            <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none px-4 text-center">
-              {phase === 'BOARDING' ? (
-                <>
-                  <div className="text-xs font-semibold text-emerald-400 mb-1">BOARDING OPEN</div>
-                  <div className="font-mono tabular-nums text-4xl sm:text-5xl font-extrabold text-slate-100">
-                    {countdownSec.toFixed(1)}s
-                  </div>
-                  <div className="mt-1.5 text-xs text-slate-300">Place stake before rocket launch</div>
-                </>
-              ) : (
-                <>
-                  <div
-                    className={`font-mono tabular-nums text-4xl sm:text-5xl font-extrabold tracking-tight ${
-                      phase === 'CRASHED'
-                        ? 'text-rose-400'
-                        : userBet?.status === 'cashed'
-                        ? 'text-emerald-400'
-                        : 'text-slate-100'
-                    }`}
-                  >
-                    {multiplier.toFixed(2)}×
-                  </div>
-                  <div className="mt-1.5 text-xs sm:text-sm font-medium text-slate-300">
-                    {phase === 'FLYING' && userBet?.status === 'flying'
-                      ? `Your Live Payout: ${formatCredits(userBet.stake * multiplier)}`
-                      : phase === 'FLYING' && userBet?.status === 'cashed'
-                      ? `Cashed Out @ ${userBet.cashedAt?.toFixed(2)}× (+${formatCredits(userBet.payout || 0)})`
-                      : phase === 'FLYING'
-                      ? 'Live Flight in Progress'
-                      : `Crashed @ ${crashPoint.toFixed(2)}× · Next boarding in ${nextRoundSec.toFixed(1)}s`}
-                  </div>
-                </>
-              )}
-            </div>
-          </div>
-
-          {/* Player Round Outcome Callout */}
-          {userBet && userBet.roundId === roundId && userBet.status !== 'flying' && (
-            <div
-              role="status"
-              className={`rounded-xl border p-4 flex items-center justify-between gap-3 ${
-                userBet.status === 'cashed'
-                  ? 'bg-emerald-500/10 border-emerald-500/40 text-emerald-200'
-                  : 'bg-rose-500/10 border-rose-500/40 text-rose-200'
-              }`}
-            >
-              <div>
-                <div className="text-sm font-semibold">
-                  {userBet.status === 'cashed'
-                    ? `Escaped @ ${userBet.cashedAt?.toFixed(2)}×`
-                    : `Crashed @ ${crashPoint.toFixed(2)}×`}
+        {/* Center Crisp Display (Screenshot 4 Style) */}
+        <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none px-4 text-center">
+          {phase === 'BOARDING' ? (
+            <>
+              {showCrashSummary && lastCrashBadge && (
+                <div className="text-xs sm:text-sm font-extrabold text-rose-400 mb-1">
+                  FLEW AWAY @ {lastCrashBadge.mult.toFixed(2)}x
                 </div>
-                <div className="text-xs opacity-80">
-                  {userBet.status === 'cashed'
-                    ? 'Payout credited to your virtual wallet'
-                    : `Lost ${formatCredits(userBet.stake)}`}
-                </div>
+              )}
+              <div className="text-[11px] font-bold tracking-wider uppercase text-slate-300">
+                Place Your Bets · Next Takeoff
               </div>
-              <div className="font-mono tabular-nums text-base font-bold">
-                {userBet.status === 'cashed'
-                  ? `+${formatCredits(userBet.payout || 0)}`
-                  : `-${formatCredits(userBet.stake)}`}
+              <div className="font-display tabular-nums text-4xl sm:text-5xl font-black text-white mt-0.5">
+                {countdownSec.toFixed(1)}s
               </div>
+              <div className="w-40 h-1.5 rounded-full bg-white/15 overflow-hidden mt-2">
+                <div
+                  className="h-full bg-[#22c55e] rounded-full transition-all duration-100"
+                  style={{ width: `${Math.min(100, (countdownSec / appConfig.crashBoardingDurationSec) * 100)}%` }}
+                />
+              </div>
+            </>
+          ) : (
+            <div className="font-display tabular-nums text-5xl sm:text-6xl font-black tracking-tight text-white">
+              {multiplier.toFixed(2)}x
             </div>
           )}
         </div>
+      </div>
 
-        {/* Right: Join / Auto Cash-Out Controls & Rules */}
-        <div className="lg:col-span-5 space-y-5">
-          <div className="bg-[#121826] border border-white/10 rounded-2xl p-5 sm:p-6 space-y-5">
-            <StakeControls
-              stake={stake}
-              onStakeChange={setStake}
-              balance={balance}
-              disabled={phase !== 'BOARDING' || hasJoinedCurrent || isJoining}
-              error={stakeError}
-              onGoToRedeem={onGoToRedeem}
-            />
+      {/* Compact Screenshot-4 Style Dual Bet Panels (Slot 1 & Slot 2) */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+        {([0, 1] as const).map((slotIdx) => {
+          const ui = slotsUi[slotIdx];
+          const activeBet = slotBets[slotIdx];
+          const hasJoined = Boolean(activeBet && activeBet.roundId === roundId);
+          const locked = phase !== 'BOARDING' || hasJoined || ui.isJoining;
 
-            {/* Optional Auto Cash-Out */}
-            <div className="rounded-xl bg-[#0B0F17] border border-white/10 p-3.5 space-y-2.5">
-              <div className="flex items-center justify-between gap-3">
-                <label htmlFor="auto-cashout-toggle" className="text-xs font-medium text-slate-200 cursor-pointer">
-                  Auto Cash-Out Target
-                </label>
-                <button
-                  id="auto-cashout-toggle"
-                  type="button"
-                  role="switch"
-                  aria-checked={autoCashOutEnabled}
-                  disabled={phase !== 'BOARDING' || hasJoinedCurrent}
-                  onClick={() => {
-                    soundFx.click();
-                    setAutoCashOutEnabled((v) => !v);
-                  }}
-                  className={`h-7 px-3 rounded-lg text-xs font-semibold transition-colors cursor-pointer disabled:opacity-40 ${
-                    autoCashOutEnabled
-                      ? 'bg-emerald-500 text-slate-950'
-                      : 'bg-[#121826] border border-white/10 text-slate-400'
-                  }`}
-                >
-                  {autoCashOutEnabled ? 'Enabled' : 'Off'}
-                </button>
+          return (
+            <div key={slotIdx} className="rounded-2xl bg-[#161922] border border-white/10 p-3 space-y-2.5">
+              {/* Top Centered Bet | Auto Switch */}
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-bold text-slate-400">Slot {slotIdx + 1}</span>
+                <div className="inline-flex rounded-full bg-[#0b0e14] border border-white/10 p-0.5">
+                  {(['bet', 'auto'] as const).map((t) => (
+                    <button
+                      key={t}
+                      type="button"
+                      onClick={() => {
+                        soundFx.click();
+                        updateSlotUi(slotIdx, {
+                          tab: t,
+                          autoCashOutEnabled: t === 'auto' ? true : ui.autoCashOutEnabled,
+                        });
+                      }}
+                      className={`h-6 px-3 rounded-full text-[11px] font-bold capitalize transition-colors cursor-pointer ${
+                        ui.tab === t ? 'bg-[#252a36] text-white' : 'text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      {t}
+                    </button>
+                  ))}
+                </div>
+                <span className="font-mono tabular-nums text-[11px] font-bold text-emerald-400 min-w-[60px] text-right">
+                  {hasJoined && activeBet
+                    ? activeBet.status === 'cashed'
+                      ? `+${formatRupees(activeBet.payout || 0)}`
+                      : phase === 'FLYING'
+                      ? formatRupees(activeBet.stake * multiplier)
+                      : 'Boarded'
+                    : ''}
+                </span>
               </div>
 
-              {autoCashOutEnabled && (
-                <div className="flex items-center gap-2">
-                  <input
-                    type="number"
-                    min="1.01"
-                    max="50"
-                    step="0.1"
-                    disabled={phase !== 'BOARDING' || hasJoinedCurrent}
-                    value={autoCashOutInput}
-                    onChange={(e) => setAutoCashOutInput(e.target.value)}
-                    aria-label="Auto cash-out multiplier"
-                    className="flex-1 h-10 px-3 rounded-lg bg-[#121826] border border-white/10 text-slate-100 font-mono tabular-nums text-sm focus:outline-none focus:border-emerald-500 disabled:opacity-50"
-                  />
-                  <span className="text-xs font-mono text-slate-400">× multiplier</span>
+              {/* Compact Left Stepper/Chips + Right Giant Green BET Button */}
+              <div className="grid grid-cols-12 gap-2.5 items-stretch">
+                <div className="col-span-6 space-y-1.5">
+                  <div className="h-9 rounded-full bg-[#0b0e14] border border-white/10 px-1.5 flex items-center justify-between">
+                    <button
+                      type="button"
+                      disabled={locked}
+                      onClick={() => {
+                        soundFx.click();
+                        updateSlotUi(slotIdx, { stake: Math.max(10, ui.stake - 10), error: null });
+                      }}
+                      aria-label={`Decrease Slot ${slotIdx + 1} stake`}
+                      className="w-6 h-6 rounded-full bg-[#222734] text-white flex items-center justify-center cursor-pointer disabled:opacity-40"
+                    >
+                      <Minus className="w-3 h-3" />
+                    </button>
+                    <span className="font-display tabular-nums text-xs font-extrabold text-white">
+                      {ui.stake.toFixed(2)}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={locked}
+                      onClick={() => {
+                        soundFx.click();
+                        updateSlotUi(slotIdx, { stake: Math.min(20000, ui.stake + 10), error: null });
+                      }}
+                      aria-label={`Increase Slot ${slotIdx + 1} stake`}
+                      className="w-6 h-6 rounded-full bg-[#222734] text-white flex items-center justify-center cursor-pointer disabled:opacity-40"
+                    >
+                      <Plus className="w-3 h-3" />
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-1">
+                    {QUICK_CHIPS.map((chip) => (
+                      <button
+                        key={chip}
+                        type="button"
+                        disabled={locked}
+                        onClick={() => {
+                          soundFx.click();
+                          updateSlotUi(slotIdx, { stake: chip, error: null });
+                        }}
+                        className={`h-6 rounded-full font-display tabular-nums text-[11px] font-bold transition-colors cursor-pointer disabled:opacity-40 ${
+                          ui.stake === chip
+                            ? 'bg-emerald-500/25 text-emerald-300 border border-emerald-500/40'
+                            : 'bg-[#0b0e14] text-slate-300 border border-white/10 hover:border-white/25'
+                        }`}
+                      >
+                        {chip.toLocaleString('en-IN')}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="col-span-6 flex">
+                  {phase === 'FLYING' && activeBet?.roundId === roundId && activeBet.status === 'flying' ? (
+                    <button
+                      type="button"
+                      onClick={() => handleCashOutSlot(slotIdx)}
+                      className="w-full rounded-2xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-display font-black text-sm leading-tight flex flex-col items-center justify-center transition-colors active:scale-[0.98] cursor-pointer"
+                    >
+                      <span className="text-[11px] uppercase">Cash Out</span>
+                      <span className="tabular-nums">{formatRupees(activeBet.stake * multiplier)}</span>
+                    </button>
+                  ) : phase === 'BOARDING' && !hasJoined ? (
+                    <button
+                      type="button"
+                      disabled={ui.isJoining}
+                      onClick={() => handleJoinSlot(slotIdx)}
+                      className="w-full rounded-2xl bg-[#28a745] hover:bg-[#22c55e] text-white font-display font-black text-sm leading-tight flex flex-col items-center justify-center transition-colors active:scale-[0.98] disabled:opacity-50 cursor-pointer shadow-sm"
+                    >
+                      <span className="text-xs uppercase">Bet</span>
+                      <span className="tabular-nums">{formatRupees(ui.stake)}</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled
+                      className="w-full rounded-2xl bg-[#222734] border border-white/10 text-slate-300 font-display font-bold text-xs flex flex-col items-center justify-center gap-0.5 opacity-80 cursor-not-allowed"
+                    >
+                      <Plane className="w-3.5 h-3.5 text-emerald-400" aria-hidden="true" />
+                      <span>
+                        {hasJoined && activeBet?.status === 'cashed'
+                          ? `Won @ ${activeBet.cashedAt?.toFixed(2)}x`
+                          : hasJoined
+                          ? 'Boarded'
+                          : 'In Flight'}
+                      </span>
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Compact Auto Cash-Out Row When Auto Tab Selected */}
+              {ui.tab === 'auto' && (
+                <div className="flex items-center justify-between gap-2 pt-1 border-t border-white/10">
+                  <label className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-300 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={ui.autoCashOutEnabled}
+                      disabled={locked}
+                      onChange={(e) => updateSlotUi(slotIdx, { autoCashOutEnabled: e.target.checked })}
+                      className="accent-emerald-500 rounded"
+                    />
+                    <span>Auto Cash Out</span>
+                  </label>
+                  <div className="flex items-center gap-1">
+                    <input
+                      type="number"
+                      min="1.01"
+                      max="500"
+                      step="0.1"
+                      disabled={locked || !ui.autoCashOutEnabled}
+                      value={ui.autoCashOutInput}
+                      onChange={(e) => updateSlotUi(slotIdx, { autoCashOutInput: e.target.value })}
+                      className="w-20 h-7 px-2 rounded-lg bg-[#0b0e14] border border-white/10 font-mono tabular-nums text-xs text-white text-right disabled:opacity-45"
+                    />
+                    <span className="text-xs text-slate-400 font-mono">x</span>
+                  </div>
+                </div>
+              )}
+
+              {ui.error && (
+                <div className="text-[11px] text-rose-400 flex items-center justify-between gap-2">
+                  <span>{ui.error}</span>
+                  {onGoToRefer && (
+                    <button type="button" onClick={onGoToRefer} className="underline font-bold cursor-pointer">
+                      Get Bonus
+                    </button>
+                  )}
                 </div>
               )}
             </div>
-
-            {phase === 'FLYING' && userBet?.roundId === roundId && userBet.status === 'flying' ? (
-              <button
-                type="button"
-                onClick={handleManualCashOut}
-                className="w-full h-12 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-sm transition-colors active:scale-[0.99] cursor-pointer"
-              >
-                Cash Out Now · {formatCredits(userBet.stake * multiplier)}
-              </button>
-            ) : phase === 'BOARDING' && !hasJoinedCurrent ? (
-              <button
-                type="button"
-                disabled={isJoining}
-                onClick={handleJoinRound}
-                className="w-full h-12 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-sm flex items-center justify-center gap-2 transition-colors active:scale-[0.99] disabled:opacity-50 cursor-pointer"
-              >
-                <Rocket className="w-4 h-4" aria-hidden="true" />
-                <span>Join Live Round ({countdownSec.toFixed(1)}s)</span>
-              </button>
-            ) : (
-              <button
-                type="button"
-                disabled
-                className="w-full h-12 rounded-xl bg-[#1A2234] border border-white/10 text-slate-300 font-semibold text-sm flex items-center justify-center gap-2 opacity-80 cursor-not-allowed"
-              >
-                <Flame className="w-4 h-4 text-emerald-400" aria-hidden="true" />
-                <span>
-                  {hasJoinedCurrent && userBet?.status === 'flying'
-                    ? 'Boarded — Launching Soon'
-                    : hasJoinedCurrent && userBet?.status === 'cashed'
-                    ? `Locked @ ${userBet.cashedAt?.toFixed(2)}×`
-                    : `Next Boarding in ${nextRoundSec.toFixed(1)}s`}
-                </span>
-              </button>
-            )}
-          </div>
-
-          <div className="bg-[#121826] border border-white/10 rounded-2xl p-5 space-y-2.5">
-            <div className="flex items-center gap-2 text-sm font-semibold text-slate-200">
-              <HelpCircle className="w-4 h-4 text-emerald-400" aria-hidden="true" />
-              <span>30s Live Crash Rules & RNG</span>
-            </div>
-            <p className="text-xs text-slate-400 leading-relaxed">
-              Rounds run continuously on a synchronized 30-second loop: 8s boarding followed by live flight. Each round&apos;s crash point is drawn unpredictably via <span className="font-mono text-slate-200">crypto.getRandomValues()</span>:
-            </p>
-            <div className="rounded-lg bg-[#0B0F17] border border-white/10 px-3 py-2 font-mono text-[11px] text-emerald-300">
-              Crash Point = clamp(0.98 ÷ (1 − u), 1.00×, 50.00×)
-            </div>
-          </div>
-        </div>
+          );
+        })}
       </div>
 
-      {/* Live Active-Players Counter & Simulated Player List */}
-      <section aria-label="Live Round Players" className="bg-[#121826] border border-white/10 rounded-2xl p-5 sm:p-6 space-y-4">
+      {/* Live Bets Panel */}
+      <section aria-label="Live Flight Bets" className="bg-[#121826] border border-white/10 rounded-2xl p-4 sm:p-5 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5">
-            <Users className="w-4 h-4 text-emerald-400" aria-hidden="true" />
-            <h3 className="font-display text-base font-bold text-slate-100">Live Round Players</h3>
-          </div>
-          <div className="flex items-center gap-2 text-xs text-slate-400 font-mono tabular-nums">
-            <span className="text-emerald-400 font-semibold">{totalActivePlayers} Active</span>
-            <span aria-hidden="true">·</span>
-            <span>{cashedCount} Cashed Out</span>
-          </div>
-        </div>
-
-        <div className="overflow-x-auto max-h-72 overflow-y-auto">
-          <table className="w-full text-left border-collapse">
-            <thead className="sticky top-0 bg-[#121826]">
-              <tr className="border-b border-white/10 text-xs text-slate-400">
-                <th className="py-2.5 pr-4 font-medium">Player</th>
-                <th className="py-2.5 pr-4 font-medium text-right">Bet</th>
-                <th className="py-2.5 pr-4 font-medium text-right">Multiplier</th>
-                <th className="py-2.5 font-medium text-right">Status / Payout</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-white/5 text-xs">
-              {hasJoinedCurrent && userBet && (
-                <tr className="bg-emerald-500/10">
-                  <td className="py-2.5 pr-4 font-semibold text-emerald-300 whitespace-nowrap">
-                    You {userBet.autoCashOutEnabled ? `(Auto ${userBet.autoCashOutTarget.toFixed(2)}×)` : ''}
-                  </td>
-                  <td className="py-2.5 pr-4 text-right font-mono tabular-nums text-slate-200">
-                    {formatCredits(userBet.stake)}
-                  </td>
-                  <td className="py-2.5 pr-4 text-right font-mono tabular-nums text-emerald-300">
-                    {userBet.status === 'cashed' ? `${userBet.cashedAt?.toFixed(2)}×` : '—'}
-                  </td>
-                  <td className="py-2.5 text-right font-mono tabular-nums font-semibold whitespace-nowrap">
-                    {userBet.status === 'cashed' ? (
-                      <span className="text-emerald-400">+{formatCredits(userBet.payout || 0)}</span>
-                    ) : userBet.status === 'crashed' ? (
-                      <span className="text-rose-400">Crashed</span>
-                    ) : (
-                      <span className="text-amber-300">{phase === 'BOARDING' ? 'Boarded' : 'In Flight'}</span>
-                    )}
-                  </td>
-                </tr>
-              )}
-
-              {simPlayers.map((player) => (
-                <tr key={player.id} className="hover:bg-white/[0.02]">
-                  <td className="py-2.5 pr-4 text-slate-200 font-medium whitespace-nowrap">{player.handle}</td>
-                  <td className="py-2.5 pr-4 text-right font-mono tabular-nums text-slate-300">
-                    {formatCredits(player.stake)}
-                  </td>
-                  <td className="py-2.5 pr-4 text-right font-mono tabular-nums text-emerald-300">
-                    {player.status === 'cashed' && player.cashedAt ? `${player.cashedAt.toFixed(2)}×` : '—'}
-                  </td>
-                  <td className="py-2.5 text-right font-mono tabular-nums whitespace-nowrap">
-                    {player.status === 'cashed' ? (
-                      <span className="text-emerald-400 font-semibold">+{formatCredits(player.payout || 0)}</span>
-                    ) : player.status === 'crashed' ? (
-                      <span className="text-rose-400">Crashed</span>
-                    ) : (
-                      <span className="text-slate-400">{phase === 'BOARDING' ? 'Boarded' : 'In Flight'}</span>
-                    )}
-                  </td>
-                </tr>
+          <div className="flex items-center gap-3">
+            <div className="flex items-center gap-2">
+              <Users className="w-4 h-4 text-rose-400" aria-hidden="true" />
+              <h3 className="font-display text-sm font-bold text-slate-100">ALL BETS ({totalActivePlayers})</h3>
+            </div>
+            <div className="inline-flex rounded-xl bg-[#0B0F17] border border-white/10 p-1">
+              {(
+                [
+                  { id: 'all', label: 'All Bets' },
+                  { id: 'mine', label: 'My Bets' },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => {
+                    soundFx.click();
+                    setFeedTab(tab.id);
+                  }}
+                  className={`h-6 px-3 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
+                    feedTab === tab.id ? 'bg-rose-500 text-white' : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  {tab.label}
+                </button>
               ))}
-            </tbody>
-          </table>
+            </div>
+          </div>
+
+          <div className="text-xs text-slate-400 font-mono tabular-nums">
+            <span className="text-emerald-400 font-bold">{cashedCount}</span> Cashed Out
+          </div>
         </div>
+
+        {feedTab === 'all' ? (
+          <div className="overflow-x-auto max-h-60 overflow-y-auto">
+            <table className="w-full text-left border-collapse">
+              <thead className="sticky top-0 bg-[#121826]">
+                <tr className="border-b border-white/10 text-[11px] text-slate-400">
+                  <th className="py-2 pr-4 font-semibold">User</th>
+                  <th className="py-2 pr-4 font-semibold text-right">Bet</th>
+                  <th className="py-2 pr-4 font-semibold text-right">X</th>
+                  <th className="py-2 font-semibold text-right">Cash out</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-white/5 text-xs">
+                {activeUserSlots.map((bet) => (
+                  <tr key={`you-${bet.slotIndex}`} className="bg-emerald-500/10">
+                    <td className="py-2 pr-4 font-bold text-emerald-300 whitespace-nowrap">
+                      You · Slot {bet.slotIndex + 1}
+                    </td>
+                    <td className="py-2 pr-4 text-right font-mono tabular-nums text-slate-200">
+                      {formatRupees(bet.stake)}
+                    </td>
+                    <td className="py-2 pr-4 text-right font-mono tabular-nums text-emerald-300">
+                      {bet.status === 'cashed' ? `${bet.cashedAt?.toFixed(2)}x` : '—'}
+                    </td>
+                    <td className="py-2 text-right font-mono tabular-nums font-semibold whitespace-nowrap">
+                      {bet.status === 'cashed' ? (
+                        <span className="text-emerald-400">+{formatRupees(bet.payout || 0)}</span>
+                      ) : (
+                        <span className="text-amber-300">{phase === 'BOARDING' ? 'Boarded' : 'Flying'}</span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+
+                {simPlayers.map((player) => (
+                  <tr key={player.id} className="hover:bg-white/[0.02]">
+                    <td className="py-2 pr-4 text-slate-200 font-medium whitespace-nowrap">{player.handle}</td>
+                    <td className="py-2 pr-4 text-right font-mono tabular-nums text-slate-300">
+                      {formatRupees(player.stake)}
+                    </td>
+                    <td className="py-2 pr-4 text-right font-mono tabular-nums text-emerald-300">
+                      {player.status === 'cashed' && player.cashedAt ? `${player.cashedAt.toFixed(2)}x` : '—'}
+                    </td>
+                    <td className="py-2 text-right font-mono tabular-nums whitespace-nowrap">
+                      {player.status === 'cashed' ? (
+                        <span className="text-emerald-400 font-semibold">+{formatRupees(player.payout || 0)}</span>
+                      ) : (
+                        <span className="text-slate-400">{phase === 'BOARDING' ? 'Boarded' : 'Flying'}</span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : myRecentBets.length === 0 ? (
+          <p className="text-xs text-slate-400 py-3">No completed bets yet in this session.</p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="border-b border-white/10 text-[11px] text-slate-400">
+                  <th className="py-2 pr-4 font-semibold">Slot</th>
+                  <th className="py-2 pr-4 font-semibold text-right">Bet</th>
+                  <th className="py-2 pr-4 font-semibold text-right">X</th>
+                  <th className="py-2 font-semibold text-right">Result</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-white/5 text-xs">
+                {myRecentBets.map((bet, idx) => (
+                  <tr key={`${bet.roundId}-${bet.slotIndex}-${idx}`}>
+                    <td className="py-2 pr-4 font-mono text-slate-300">
+                      Slot {bet.slotIndex + 1} · #{bet.roundId % 10000}
+                    </td>
+                    <td className="py-2 pr-4 text-right font-mono tabular-nums text-slate-300">
+                      {formatRupees(bet.stake)}
+                    </td>
+                    <td className="py-2 pr-4 text-right font-mono tabular-nums text-emerald-300">
+                      {bet.status === 'cashed' && bet.cashedAt ? `${bet.cashedAt.toFixed(2)}x` : '0.00x'}
+                    </td>
+                    <td className="py-2 text-right font-mono tabular-nums font-semibold">
+                      {bet.status === 'cashed' ? (
+                        <span className="text-emerald-400">+{formatRupees(bet.payout || 0)}</span>
+                      ) : (
+                        <span className="text-rose-400">-{formatRupees(bet.stake)}</span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </section>
     </div>
   );

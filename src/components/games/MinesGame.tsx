@@ -1,14 +1,14 @@
 import React, { useMemo, useState } from 'react';
-import { Bomb, Gem, HelpCircle, Sparkles } from 'lucide-react';
+import { Bomb, Gem, Sparkles } from 'lucide-react';
 import { walletService } from '../../services/walletService.js';
-import { formatCredits } from '../../types/arena';
+import { formatRupees } from '../../types/arena';
 import { cryptoInt, cryptoShuffle } from '../../utils/cryptoRng';
 import { soundFx } from '../../utils/soundFx';
 import { StakeControls } from '../StakeControls';
 
 interface MinesGameProps {
   balance: number;
-  onGoToRedeem?: () => void;
+  onGoToRefer?: () => void;
 }
 
 type MinesPhase = 'SETUP' | 'ACTIVE' | 'WON' | 'BUSTED';
@@ -35,7 +35,7 @@ function generateMineSet(mineCount: number): Set<number> {
 
 const MINE_PRESETS = [1, 3, 5, 10, 15];
 
-export const MinesGame: React.FC<MinesGameProps> = ({ balance, onGoToRedeem }) => {
+export const MinesGame: React.FC<MinesGameProps> = ({ balance, onGoToRefer }) => {
   const [stake, setStake] = useState<string>('100');
   const [mineCount, setMineCount] = useState<number>(3);
   const [phase, setPhase] = useState<MinesPhase>('SETUP');
@@ -235,7 +235,7 @@ export const MinesGame: React.FC<MinesGameProps> = ({ balance, onGoToRedeem }) =
             <span>Next Multiplier Progression</span>
             {phase === 'ACTIVE' && gemsRevealed < safeTotal && (
               <span className="font-mono tabular-nums text-emerald-300">
-                Next Safe Tile: {nextMultiplier.toFixed(2)}× ({formatCredits(nextPayout)})
+                Next Safe Tile: {nextMultiplier.toFixed(2)}× ({formatRupees(nextPayout)})
               </span>
             )}
           </div>
@@ -277,11 +277,11 @@ export const MinesGame: React.FC<MinesGameProps> = ({ balance, onGoToRedeem }) =
               <div className="text-xs opacity-80">
                 {phase === 'WON'
                   ? `Revealed ${gemsRevealed} safe ${gemsRevealed === 1 ? 'gem' : 'gems'} (${remainingGems} unopened)`
-                  : `Lost stake of ${formatCredits(activeStake)}`}
+                  : `Lost stake of ${formatRupees(activeStake)}`}
               </div>
             </div>
             <div className="font-mono tabular-nums text-base font-bold">
-              {phase === 'WON' ? `+${formatCredits(currentPayout)}` : `-${formatCredits(activeStake)}`}
+              {phase === 'WON' ? `+${formatRupees(currentPayout)}` : `-${formatRupees(activeStake)}`}
             </div>
           </div>
         )}
@@ -296,7 +296,7 @@ export const MinesGame: React.FC<MinesGameProps> = ({ balance, onGoToRedeem }) =
             balance={balance}
             disabled={phase === 'ACTIVE' || isLocked}
             error={stakeError}
-            onGoToRedeem={onGoToRedeem}
+            onGoToRefer={onGoToRefer}
           />
 
           <div className="space-y-2.5">
@@ -355,7 +355,7 @@ export const MinesGame: React.FC<MinesGameProps> = ({ balance, onGoToRedeem }) =
               >
                 {gemsRevealed < 1
                   ? 'Reveal at least 1 gem to Cash Out'
-                  : `Cash Out · ${formatCredits(currentPayout)} (${currentMultiplier.toFixed(2)}×)`}
+                  : `Cash Out · ${formatRupees(currentPayout)} (${currentMultiplier.toFixed(2)}×)`}
               </button>
 
               <button
@@ -378,22 +378,6 @@ export const MinesGame: React.FC<MinesGameProps> = ({ balance, onGoToRedeem }) =
               {phase === 'SETUP' ? 'Start Mines Round' : 'Play Again'}
             </button>
           )}
-        </div>
-
-        <div className="bg-[#121826] border border-white/10 rounded-2xl p-5 space-y-2.5">
-          <div className="flex items-center gap-2 text-sm font-semibold text-slate-200">
-            <HelpCircle className="w-4 h-4 text-emerald-400" aria-hidden="true" />
-            <span>Mines Combinatorial Math</span>
-          </div>
-          <p className="text-xs text-slate-400 leading-relaxed">
-            Each round shuffles {mineCount} mines across 25 tiles using Fisher-Yates with <span className="font-mono text-slate-200">crypto.getRandomValues()</span>. Every safe gem raises your multiplier by:
-          </p>
-          <div className="rounded-lg bg-[#0B0F17] border border-white/10 px-3 py-2 font-mono text-[11px] text-emerald-300">
-            Multiplier(k) = 0.98 ÷ ∏ [(25 − Mines − i) ÷ (25 − i)]
-          </div>
-          <p className="text-xs text-slate-500">
-            Cash out anytime after 1 gem, or clear all {safeTotal} gems for an automatic maximum payout.
-          </p>
         </div>
       </div>
     </div>
