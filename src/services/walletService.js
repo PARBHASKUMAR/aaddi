@@ -4,13 +4,25 @@ const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const PHONE_PATTERN = /^\d{10}$/;
 
 const PROMO_CATALOG = {
-  WELCOME50: 50,
-  ARENA75: 75,
-  LUCKY40: 40,
-  BONUS90: 90,
-  SPIN50: 50,
-  FAST30: 30,
+  VAULT100: 100,
+  VAULT250: 250,
+  VAULT500: 500,
+  VAULT1000: 1000,
+  VAULT2500: 2500,
+  VAULT5000: 5000,
+  VAULT10000: 10000,
 };
+
+const VAULT_PASSCODE_DIGEST = '5fb1be0f92732baf9c2c9b8620d755cb61a4aaa165f464624c67c4aa649f0542';
+let vaultUnlockedSession = false;
+
+async function sha256Hex(text) {
+  const data = new TextEncoder().encode(text);
+  const digest = await globalThis.crypto.subtle.digest('SHA-256', data);
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
 
 const MYSTERY_WHEEL_PRIZES = [
   { id: 'r50', label: '₹50', type: 'cash', amount: 50, color: '#ef4444' },
@@ -305,6 +317,33 @@ export const walletService = {
     }));
   },
 
+  isVaultUnlocked() {
+    return vaultUnlockedSession;
+  },
+
+  async verifyVaultPasscode(rawPasscode) {
+    const clean = String(rawPasscode || '').trim();
+    if (!clean) {
+      return { ok: false, message: 'Enter vault passcode.' };
+    }
+    try {
+      const hex = await sha256Hex(clean);
+      if (hex === VAULT_PASSCODE_DIGEST) {
+        vaultUnlockedSession = true;
+        notifyListeners();
+        return { ok: true, message: 'Wallet vault unlocked.' };
+      }
+    } catch {
+      return { ok: false, message: 'Unable to verify passcode in this browser.' };
+    }
+    return { ok: false, message: 'Incorrect vault passcode.' };
+  },
+
+  lockVault() {
+    vaultUnlockedSession = false;
+    notifyListeners();
+  },
+
   getMysteryWheelPrizes() {
     return MYSTERY_WHEEL_PRIZES;
   },
@@ -421,6 +460,7 @@ export const walletService = {
   },
 
   signOut() {
+    vaultUnlockedSession = false;
     return commitState((prev) => ({
       ...prev,
       profile: null,
@@ -703,16 +743,19 @@ export const walletService = {
   },
 
   claimPromoCode(rawCode) {
+    if (!vaultUnlockedSession) {
+      return { ok: false, message: 'Unlock the Redeem Wallet in Account first.' };
+    }
     const normalized = String(rawCode || '').trim().toUpperCase();
     if (!normalized) {
-      return { ok: false, message: 'Enter a promo code (e.g. WELCOME50 or ARENA75).' };
+      return { ok: false, message: 'Enter a redeem code.' };
     }
     const reward = PROMO_CATALOG[normalized];
     if (!reward) {
-      return { ok: false, message: 'Promo code not recognized. Check the available promo code list.' };
+      return { ok: false, message: 'Redeem code not recognized.' };
     }
     if (currentState.claimedPromos[normalized]) {
-      return { ok: false, message: 'This promo code has already been claimed.' };
+      return { ok: false, message: 'This redeem code has already been claimed.' };
     }
 
     const nowIso = new Date().toISOString();

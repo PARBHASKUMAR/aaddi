@@ -6,6 +6,7 @@ import vortexPoster from '../assets/images/poster_vortex_wheel_1796644371205.jpg
 import colorPoster from '../assets/images/poster_color_prediction_1796644369699.jpg';
 import minesPoster from '../assets/images/poster_mines_gems_1796644370526.jpg';
 import arrowPoster from '../assets/images/poster_arrow_target_1796644370866.jpg';
+import templePoster from '../assets/images/poster_temple_spin_1796646944322.jpg';
 
 interface GameArtworkProps {
   id: GameId;
@@ -19,6 +20,7 @@ const POSTER_MAP: Partial<Record<GameId, string>> = {
   color: colorPoster,
   mines: minesPoster,
   arrow: arrowPoster,
+  temple: templePoster,
 };
 
 export const GameArtwork: React.FC<GameArtworkProps> = ({ id, title }) => {

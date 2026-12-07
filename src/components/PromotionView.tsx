@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Award, CalendarCheck, Check, CheckCircle2, Copy, Gift, KeyRound, RotateCw, Sparkles, Tag, Trophy } from 'lucide-react';
+import { Award, CalendarCheck, Check, CheckCircle2, Copy, Gift, KeyRound, RotateCw, Sparkles, Trophy } from 'lucide-react';
 import { walletService } from '../services/walletService.js';
 import { HistoryRecord, ReferralRecord, formatRupees, getXpForNextLevel } from '../types/arena';
 import { soundFx } from '../utils/soundFx';
@@ -51,7 +51,6 @@ export const PromotionView: React.FC<PromotionViewProps> = ({
   const [wheelRotation, setWheelRotation] = useState<number>(0);
   const [isSpinningWheel, setIsSpinningWheel] = useState<boolean>(false);
   const [copiedJoinCode, setCopiedJoinCode] = useState<boolean>(false);
-  const [copiedPromoCode, setCopiedPromoCode] = useState<string | null>(null);
 
   const mountedRef = useRef(true);
   const timerRef = useRef<number | null>(null);
@@ -68,7 +67,6 @@ export const PromotionView: React.FC<PromotionViewProps> = ({
 
   const dailyStatus = walletService.getDailyLoginStatus();
   const prizes = walletService.getMysteryWheelPrizes();
-  const promoList = walletService.getPromoCodeList();
   const nextXp = getXpForNextLevel(level);
   const xpPct = Math.min(100, Math.round((xp / nextXp) * 100));
   const nextLevelBonus = Math.min(95, 20 + (level + 1) * 5);
@@ -182,16 +180,6 @@ export const PromotionView: React.FC<PromotionViewProps> = ({
     }
     setCopiedJoinCode(true);
     window.setTimeout(() => setCopiedJoinCode(false), 1800);
-  };
-
-  const handleRedeemCatalogCode = (code: string) => {
-    const res = walletService.claimPromoCode(code);
-    if (res.ok) {
-      soundFx.redeem();
-    } else {
-      soundFx.mine();
-    }
-    setNotice(res.message);
   };
 
   return (
@@ -426,62 +414,6 @@ export const PromotionView: React.FC<PromotionViewProps> = ({
           </button>
         </section>
       </div>
-
-      {/* Sub-₹100 Promo Redeem Code List */}
-      <section className="space-y-3">
-        <div className="flex items-center gap-2">
-          <Tag className="w-4 h-4 text-[#F25C54]" aria-hidden="true" />
-          <h2 className="font-display text-lg font-extrabold text-slate-900">Redeem Code List</h2>
-        </div>
-
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-          {promoList.map((item) => (
-            <div
-              key={item.code}
-              className="bg-white border border-slate-200 rounded-2xl p-3.5 flex flex-col justify-between gap-2.5 shadow-xs"
-            >
-              <div>
-                <div className="font-mono text-xs font-extrabold text-slate-900">{item.code}</div>
-                <div className="font-mono tabular-nums text-sm font-black text-[#D93830] mt-0.5">
-                  +{formatRupees(item.amount)}
-                </div>
-              </div>
-
-              <div className="flex gap-1.5">
-                <button
-                  type="button"
-                  disabled={item.claimed}
-                  onClick={() => handleRedeemCatalogCode(item.code)}
-                  className="flex-1 h-8 rounded-lg bg-[#F25C54] hover:bg-[#e14b43] disabled:bg-slate-100 disabled:text-slate-400 text-white text-[11px] font-bold cursor-pointer disabled:cursor-not-allowed"
-                >
-                  {item.claimed ? 'Claimed' : 'Claim'}
-                </button>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    soundFx.click();
-                    try {
-                      await navigator.clipboard?.writeText(item.code);
-                    } catch {
-                      // Ignore
-                    }
-                    setCopiedPromoCode(item.code);
-                    window.setTimeout(() => setCopiedPromoCode(null), 1400);
-                  }}
-                  aria-label={`Copy ${item.code}`}
-                  className="w-8 h-8 rounded-lg bg-[#F6F7FB] border border-slate-200 flex items-center justify-center text-slate-600 cursor-pointer"
-                >
-                  {copiedPromoCode === item.code ? (
-                    <Check className="w-3.5 h-3.5 text-emerald-600" />
-                  ) : (
-                    <Copy className="w-3.5 h-3.5" />
-                  )}
-                </button>
-              </div>
-            </div>
-          ))}
-        </div>
-      </section>
 
       {/* Sub-₹100 Tasks */}
       <section className="space-y-3">

@@ -1,5 +1,7 @@
 import React, { useMemo, useState } from 'react';
-import { Bomb, Gem, Sparkles } from 'lucide-react';
+import { Sparkles } from 'lucide-react';
+import mineGemImg from '../../assets/images/mine_gem_3d_1796646945316.jpg';
+import mineBombImg from '../../assets/images/mine_bomb_3d_1796646945427.jpg';
 import { walletService } from '../../services/walletService.js';
 import { formatRupees } from '../../types/arena';
 import { cryptoInt, cryptoShuffle } from '../../utils/cryptoRng';
@@ -195,16 +197,18 @@ export const MinesGame: React.FC<MinesGameProps> = ({ balance, onGoToRefer }) =>
             const showUnpicked = isBoardRevealed && !isSafeRevealed;
 
             let tileStyle =
-              'bg-[#1A2234] border-white/10 hover:bg-[#222d44] hover:border-emerald-500/40 text-slate-400';
+              'bg-gradient-to-b from-[#2a344b] to-[#171d2c] border-white/15 hover:from-[#323e59] hover:border-emerald-400/55 shadow-[0_6px_0_#0b0e16,inset_0_1px_1px_rgba(255,255,255,0.2)] active:translate-y-0.5 text-slate-300';
 
             if (isSafeRevealed) {
-              tileStyle = 'bg-emerald-500/15 border-emerald-500/60 text-emerald-400 scale-[0.98]';
+              tileStyle =
+                'bg-[#081511] border-emerald-400/75 shadow-[0_0_18px_rgba(16,185,129,0.45),inset_0_2px_6px_rgba(0,0,0,0.85)] translate-y-0.5';
             } else if (isHitMine) {
-              tileStyle = 'bg-rose-500/25 border-rose-500 text-rose-400';
+              tileStyle =
+                'bg-[#1e080c] border-rose-500 shadow-[0_0_22px_rgba(244,63,94,0.6),inset_0_2px_8px_rgba(0,0,0,0.9)] translate-y-0.5';
             } else if (showUnpicked && isMine) {
-              tileStyle = 'bg-rose-500/10 border-rose-500/35 text-rose-400/80 opacity-80';
+              tileStyle = 'bg-[#120b10] border-rose-500/40 opacity-80';
             } else if (showUnpicked && !isMine) {
-              tileStyle = 'bg-[#0B0F17] border-white/10 text-emerald-400/40 opacity-60';
+              tileStyle = 'bg-[#090e15] border-emerald-500/25 opacity-55';
             }
 
             return (
@@ -214,16 +218,24 @@ export const MinesGame: React.FC<MinesGameProps> = ({ balance, onGoToRefer }) =>
                 disabled={phase !== 'ACTIVE' || isSafeRevealed}
                 onClick={() => handleTileClick(idx)}
                 aria-label={`Tile ${idx + 1}${isSafeRevealed ? ' safe gem' : isHitMine ? ' mine hit' : ''}`}
-                className={`aspect-square min-h-[52px] rounded-xl border flex items-center justify-center transition-all duration-150 cursor-pointer disabled:cursor-default focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 ${tileStyle}`}
+                className={`aspect-square min-h-[54px] rounded-xl border overflow-hidden p-1 flex items-center justify-center transition-all duration-150 cursor-pointer disabled:cursor-default focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 ${tileStyle}`}
               >
-                {isSafeRevealed ? (
-                  <Gem className="w-6 h-6 sm:w-7 sm:h-7 text-emerald-400 drop-shadow" aria-hidden="true" />
+                {isSafeRevealed || (showUnpicked && !isMine) ? (
+                  <img
+                    src={mineGemImg}
+                    alt="Emerald Gem"
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover rounded-lg"
+                  />
                 ) : isHitMine || (showUnpicked && isMine) ? (
-                  <Bomb className="w-6 h-6 sm:w-7 sm:h-7 text-rose-400" aria-hidden="true" />
-                ) : showUnpicked ? (
-                  <Gem className="w-5 h-5 text-emerald-400/40" aria-hidden="true" />
+                  <img
+                    src={mineBombImg}
+                    alt="Naval Mine"
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover rounded-lg"
+                  />
                 ) : (
-                  <span className="font-mono text-sm font-semibold opacity-50">?</span>
+                  <span className="w-3 h-3 rounded-full bg-white/15 shadow-inner" aria-hidden="true" />
                 )}
               </button>
             );
@@ -351,10 +363,10 @@ export const MinesGame: React.FC<MinesGameProps> = ({ balance, onGoToRefer }) =>
                 type="button"
                 disabled={gemsRevealed < 1 || isLocked}
                 onClick={() => finishCashOut(gemsRevealed)}
-                className="w-full h-12 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-sm transition-colors disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                className="w-full h-13 rounded-2xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-display font-black text-sm transition-colors disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
               >
                 {gemsRevealed < 1
-                  ? 'Reveal at least 1 gem to Cash Out'
+                  ? 'Reveal 1 Gem to Cash Out'
                   : `Cash Out · ${formatRupees(currentPayout)} (${currentMultiplier.toFixed(2)}×)`}
               </button>
 
@@ -362,7 +374,7 @@ export const MinesGame: React.FC<MinesGameProps> = ({ balance, onGoToRefer }) =>
                 type="button"
                 disabled={isLocked}
                 onClick={handleAutopick}
-                className="w-full h-11 rounded-xl bg-[#1A2234] hover:bg-slate-800 border border-white/10 text-slate-200 font-medium text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                className="w-full h-11 rounded-2xl bg-[#1A2234] hover:bg-slate-800 border border-white/10 text-slate-200 font-display font-bold text-xs flex items-center justify-center gap-2 transition-colors cursor-pointer"
               >
                 <Sparkles className="w-4 h-4 text-amber-400" aria-hidden="true" />
                 <span>Autopick Safe Tile</span>
@@ -373,9 +385,10 @@ export const MinesGame: React.FC<MinesGameProps> = ({ balance, onGoToRefer }) =>
               type="button"
               disabled={isLocked}
               onClick={handleStartRound}
-              className="w-full h-12 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-sm transition-colors active:scale-[0.99] disabled:opacity-50 cursor-pointer"
+              className="w-full h-14 rounded-2xl bg-[#28a745] hover:bg-[#22c55e] text-white font-display font-black text-sm uppercase leading-tight flex flex-col items-center justify-center transition-colors active:scale-[0.99] disabled:opacity-50 cursor-pointer shadow-sm"
             >
-              {phase === 'SETUP' ? 'Start Mines Round' : 'Play Again'}
+              <span>{phase === 'SETUP' ? 'Bet & Start Mines' : 'Bet Again'}</span>
+              <span className="tabular-nums text-xs opacity-95">{formatRupees(Number(stake) || 0)}</span>
             </button>
           )}
         </div>

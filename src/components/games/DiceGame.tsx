@@ -282,10 +282,13 @@ export const DiceGame: React.FC<DiceGameProps> = ({ balance, onGoToRefer }) => {
             type="button"
             disabled={isRolling}
             onClick={handleRoll}
-            className="w-full h-12 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-sm flex items-center justify-center gap-2 transition-colors active:scale-[0.99] disabled:opacity-50 cursor-pointer"
+            className="w-full h-14 rounded-2xl bg-[#28a745] hover:bg-[#22c55e] text-white font-display font-black text-sm uppercase leading-tight flex flex-col items-center justify-center transition-colors active:scale-[0.99] disabled:opacity-50 cursor-pointer shadow-sm"
           >
-            <Dices className="w-4 h-4" aria-hidden="true" />
-            <span>{isRolling ? 'Rolling...' : `Roll Dice (${multiplier.toFixed(2)}×)`}</span>
+            <span className="flex items-center gap-1.5">
+              <Dices className="w-4 h-4" aria-hidden="true" />
+              <span>{isRolling ? 'Rolling...' : `Bet & Roll (${multiplier.toFixed(2)}×)`}</span>
+            </span>
+            <span className="tabular-nums text-xs opacity-95">{formatRupees(Number(stake) || 0)}</span>
           </button>
         </div>
       </div>

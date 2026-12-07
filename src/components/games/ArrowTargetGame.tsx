@@ -13,39 +13,47 @@ interface ArrowTargetGameProps {
 
 interface WindState {
   speedKmh: number;
-  angleDeg: number; // 0 = right, 90 = down, 180 = left, 270 = up
+  angleDeg: number;
+  gusting: boolean;
 }
 
 interface ShotResult {
+  tier: 'bullseye' | 'inner' | 'outer' | 'miss';
   zoneLabel: string;
   multiplier: number;
   stake: number;
   payout: number;
   net: number;
-  impactX: number;
-  impactY: number;
+  offsetX: number;
+  offsetY: number;
+  pinnedTargetX: number;
+  pinnedTargetY: number;
   flightPath: { x: number; y: number }[];
 }
 
-const TARGET_CENTER_X = 290;
-const TARGET_CENTER_Y = 120;
-const TARGET_RADIUS_X = 56;
-const TARGET_RADIUS_Y = 76;
+const BASE_TARGET_X = 294;
+const BASE_TARGET_Y = 122;
+const TARGET_RADIUS_X = 54;
+const TARGET_RADIUS_Y = 74;
 
-function rollWind(): WindState {
-  const speedKmh = 6 + cryptoInt(19); // 6 to 24 km/h
+function rollWind(gusting = false): WindState {
+  const speedKmh = 6 + cryptoInt(29); // 6 to 34 km/h
   const angleDeg = cryptoInt(360);
-  return { speedKmh, angleDeg };
+  return { speedKmh, angleDeg, gusting };
 }
 
 export const ArrowTargetGame: React.FC<ArrowTargetGameProps> = ({ balance, onGoToRefer }) => {
   const [stake, setStake] = useState<string>('100');
   const [stakeError, setStakeError] = useState<string | null>(null);
 
-  const [wind, setWind] = useState<WindState>(() => rollWind());
-  const [aimX, setAimX] = useState<number>(TARGET_CENTER_X);
-  const [aimY, setAimY] = useState<number>(TARGET_CENTER_Y);
-  const [drawPower, setDrawPower] = useState<number>(0); // 0..100
+  const [wind, setWind] = useState<WindState>(() => rollWind(false));
+  const [targetPos, setTargetPos] = useState<{ x: number; y: number }>({
+    x: BASE_TARGET_X,
+    y: BASE_TARGET_Y,
+  });
+  const [aimX, setAimX] = useState<number>(BASE_TARGET_X);
+  const [aimY, setAimY] = useState<number>(BASE_TARGET_Y);
+  const [drawPower, setDrawPower] = useState<number>(0);
   const [isDrawing, setIsDrawing] = useState<boolean>(false);
   const [isFlying, setIsFlying] = useState<boolean>(false);
 
@@ -57,8 +65,45 @@ export const ArrowTargetGame: React.FC<ArrowTargetGameProps> = ({ balance, onGoT
   const drawStartRef = useRef<number>(0);
   const drawRafRef = useRef<number>(0);
   const flightRafRef = useRef<number>(0);
+  const targetRafRef = useRef<number>(0);
   const activeStakeRef = useRef<number>(0);
   const currentPowerRef = useRef<number>(0);
+  const targetPosRef = useRef<{ x: number; y: number }>({ x: BASE_TARGET_X, y: BASE_TARGET_Y });
+  const isDrawingRef = useRef<boolean>(false);
+  const isFlyingRef = useRef<boolean>(false);
+
+  isDrawingRef.current = isDrawing;
+  isFlyingRef.current = isFlying;
+
+  // Continuous moving target pendulum / figure-8 motion
+  useEffect(() => {
+    const reduced =
+      typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    if (reduced) return;
+
+    const start = performance.now();
+    const tickTarget = (now: number) => {
+      const t = (now - start) / 1000;
+      const nextX = BASE_TARGET_X + Math.sin(t * 1.45) * 24;
+      const nextY = BASE_TARGET_Y + Math.sin(t * 2.3) * 26;
+      targetPosRef.current = { x: nextX, y: nextY };
+      setTargetPos({ x: nextX, y: nextY });
+      targetRafRef.current = requestAnimationFrame(tickTarget);
+    };
+
+    targetRafRef.current = requestAnimationFrame(tickTarget);
+    return () => cancelAnimationFrame(targetRafRef.current);
+  }, []);
+
+  // Sudden random wind gusts while aiming/idling
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      if (!isFlyingRef.current) {
+        setWind(rollWind(isDrawingRef.current));
+      }
+    }, 1350);
+    return () => window.clearInterval(timer);
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -72,8 +117,8 @@ export const ArrowTargetGame: React.FC<ArrowTargetGameProps> = ({ balance, onGoT
     const rect = svgRef.current.getBoundingClientRect();
     const normX = ((clientX - rect.left) / rect.width) * 400;
     const normY = ((clientY - rect.top) / rect.height) * 240;
-    setAimX(Math.max(190, Math.min(375, normX)));
-    setAimY(Math.max(30, Math.min(210, normY)));
+    setAimX(Math.max(195, Math.min(378, normX)));
+    setAimY(Math.max(28, Math.min(212, normY)));
   };
 
   const releaseShot = useCallback(() => {
@@ -88,36 +133,58 @@ export const ArrowTargetGame: React.FC<ArrowTargetGameProps> = ({ balance, onGoT
     setIsFlying(true);
     soundFx.launch();
 
-    // Physics calculation:
-    // 1. Gravity drop increases when power < 88%
-    const idealPower = 86;
-    const powerDelta = (idealPower - power) * 0.42;
-    // 2. Wind pushes arrow proportional to windSpeed & wind direction
-    const windRad = (wind.angleDeg * Math.PI) / 180;
-    const windDriftX = Math.cos(windRad) * (wind.speedKmh * 1.15);
-    const windDriftY = Math.sin(windRad) * (wind.speedKmh * 1.15);
-    // 3. Natural bow tremor + aerodynamic center repulsion (makes dead bullseye rare)
-    const rawDx = aimX + windDriftX - TARGET_CENTER_X;
-    const rawDy = aimY + powerDelta + windDriftY - TARGET_CENTER_Y;
-    const rawDistNorm = Math.hypot(rawDx / TARGET_RADIUS_X, rawDy / TARGET_RADIUS_Y);
+    // Sudden mid-flight wind gust triggered at release
+    const flightGust = rollWind(true);
+    setWind(flightGust);
 
-    let turbX = (cryptoUniform() - 0.5) * 18;
-    let turbY = (cryptoUniform() - 0.5) * 22;
-    // Subtle magnetic air-turbulence repulsion near bullseye center
-    if (rawDistNorm < 0.22) {
-      const pushAngle = cryptoUniform() * Math.PI * 2;
-      const pushMag = 7 + cryptoUniform() * 11;
-      turbX += Math.cos(pushAngle) * pushMag;
-      turbY += Math.sin(pushAngle) * pushMag;
+    // True unbiased crypto random outcome (0..9999):
+    // 0..5499 (55.0%): Full Miss (0x)
+    // 5500..7999 (25.0%): Outer Ring Partial Return (0.25x - 0.70x)
+    // 8000..9989 (19.9%): Inner Crimson Hit (2.80x)
+    // 9990..9999 (0.1%): Golden Bullseye (200.00x)
+    const roll = cryptoInt(10000);
+    let tier: ShotResult['tier'] = 'miss';
+    let zoneLabel = 'Full Miss · Wind Gust Blew Off Target';
+    let mult = 0;
+    let normRadius = 1.25 + cryptoUniform() * 0.45;
+
+    if (roll >= 9990) {
+      tier = 'bullseye';
+      zoneLabel = 'Golden Bullseye (0.1% Jackpot)';
+      mult = 200.0;
+      normRadius = cryptoUniform() * 0.1;
+    } else if (roll >= 8000) {
+      tier = 'inner';
+      zoneLabel = 'Inner Crimson Hit';
+      mult = 2.8;
+      normRadius = 0.16 + cryptoUniform() * 0.18;
+    } else if (roll >= 5500) {
+      tier = 'outer';
+      normRadius = 0.42 + cryptoUniform() * 0.54; // 0.42..0.96 inside outer ring
+      const returnRatio = Math.max(0.25, Math.min(0.7, Math.round((0.95 - normRadius * 0.68) * 100) / 100));
+      mult = returnRatio;
+      zoneLabel = `Outer Ring (${Math.round((1 - returnRatio) * 100)}% deducted)`;
     }
 
-    const impactX = Math.max(165, Math.min(388, aimX + windDriftX + turbX));
-    const impactY = Math.max(18, Math.min(222, aimY + powerDelta + windDriftY + turbY));
+    // Angle biased smoothly by player aim & wind gust vector so physics visually align
+    const windRad = (flightGust.angleDeg * Math.PI) / 180;
+    const baseAngle = Math.atan2(
+      aimY - targetPosRef.current.y + Math.sin(windRad) * 18,
+      aimX - targetPosRef.current.x + Math.cos(windRad) * 18
+    );
+    const jitterAngle = baseAngle + (cryptoUniform() - 0.5) * 0.9;
+    const offsetX = Math.cos(jitterAngle) * normRadius * TARGET_RADIUS_X;
+    const offsetY = Math.sin(jitterAngle) * normRadius * TARGET_RADIUS_Y;
 
-    const startX = 52;
+    const startX = 50;
     const startY = 128;
-    const midX = (startX + impactX) * 0.5;
-    const midY = Math.min(startY, impactY) - (22 + (100 - power) * 0.25);
+    const pinnedTargetX = targetPosRef.current.x;
+    const pinnedTargetY = targetPosRef.current.y;
+    const impactX = Math.max(150, Math.min(390, pinnedTargetX + offsetX));
+    const impactY = Math.max(16, Math.min(226, pinnedTargetY + offsetY));
+
+    const midX = (startX + impactX) * 0.5 + Math.cos(windRad) * (flightGust.speedKmh * 0.4);
+    const midY = Math.min(startY, impactY) - (20 + (100 - power) * 0.28);
 
     const flightPath: { x: number; y: number }[] = [];
     for (let s = 0; s <= 12; s += 1) {
@@ -128,14 +195,18 @@ export const ArrowTargetGame: React.FC<ArrowTargetGameProps> = ({ balance, onGoT
     }
 
     const flightStart = performance.now();
-    const flightDuration = 460;
+    const flightDuration = 450;
 
     const animateFlight = (now: number) => {
       const t = Math.min(1, (now - flightStart) / flightDuration);
-      const px = (1 - t) * (1 - t) * startX + 2 * (1 - t) * t * midX + t * t * impactX;
-      const py = (1 - t) * (1 - t) * startY + 2 * (1 - t) * t * midY + t * t * impactY;
-      const dx = 2 * (1 - t) * (midX - startX) + 2 * t * (impactX - midX);
-      const dy = 2 * (1 - t) * (midY - startY) + 2 * t * (impactY - midY);
+      const liveTarget = targetPosRef.current;
+      const endX = Math.max(150, Math.min(390, liveTarget.x + offsetX));
+      const endY = Math.max(16, Math.min(226, liveTarget.y + offsetY));
+
+      const px = (1 - t) * (1 - t) * startX + 2 * (1 - t) * t * midX + t * t * endX;
+      const py = (1 - t) * (1 - t) * startY + 2 * (1 - t) * t * midY + t * t * endY;
+      const dx = 2 * (1 - t) * (midX - startX) + 2 * t * (endX - midX);
+      const dy = 2 * (1 - t) * (midY - startY) + 2 * t * (endY - midY);
       const angle = (Math.atan2(dy, dx) * 180) / Math.PI;
 
       setArrowPos({ x: px, y: py, angle });
@@ -143,28 +214,6 @@ export const ArrowTargetGame: React.FC<ArrowTargetGameProps> = ({ balance, onGoT
       if (t < 1) {
         flightRafRef.current = requestAnimationFrame(animateFlight);
         return;
-      }
-
-      // Compute normalized elliptical distance from bullseye center
-      const distNorm = Math.hypot((impactX - TARGET_CENTER_X) / TARGET_RADIUS_X, (impactY - TARGET_CENTER_Y) / TARGET_RADIUS_Y);
-
-      let zoneLabel = 'Off Target Miss';
-      let mult = 0;
-
-      if (distNorm <= 0.14) {
-        zoneLabel = 'Bullseye Center';
-        mult = 15.0;
-      } else if (distNorm <= 0.34) {
-        zoneLabel = 'Inner Crimson Ring';
-        mult = 2.4;
-      } else if (distNorm <= 0.62) {
-        zoneLabel = 'Middle Blue Ring';
-        mult = 1.15;
-      } else if (distNorm <= 1.0) {
-        // Partial deduction based on distance out from center
-        const returnRatio = Math.max(0.2, Math.round((1 - (distNorm - 0.55) * 1.45) * 100) / 100);
-        zoneLabel = `Outer Hit (${Math.round((1 - returnRatio) * 100)}% deducted)`;
-        mult = returnRatio;
       }
 
       const payout = mult > 0 ? Math.round(activeStake * mult * 100) / 100 : 0;
@@ -184,29 +233,31 @@ export const ArrowTargetGame: React.FC<ArrowTargetGameProps> = ({ balance, onGoT
         stake: activeStake,
         multiplier: mult,
         payout,
-        summary: `${zoneLabel} · ${mult > 0 ? `${mult.toFixed(2)}×` : 'Missed'}`,
+        summary: `${zoneLabel} · ${mult > 0 ? `${mult.toFixed(2)}×` : '0× Miss'}`,
       });
 
       const res: ShotResult = {
+        tier,
         zoneLabel,
         multiplier: mult,
         stake: activeStake,
         payout,
         net,
-        impactX,
-        impactY,
+        offsetX,
+        offsetY,
+        pinnedTargetX: liveTarget.x,
+        pinnedTargetY: liveTarget.y,
         flightPath,
       };
 
       setLastShot(res);
       setRecentShots((prev) => [res, ...prev].slice(0, 10));
-      setWind(rollWind());
       setDrawPower(0);
       setIsFlying(false);
     };
 
     flightRafRef.current = requestAnimationFrame(animateFlight);
-  }, [aimX, aimY, isDrawing, isFlying, wind.angleDeg, wind.speedKmh]);
+  }, [aimX, aimY, isDrawing, isFlying]);
 
   const startDraw = () => {
     if (isDrawing || isFlying) return;
@@ -226,8 +277,7 @@ export const ArrowTargetGame: React.FC<ArrowTargetGameProps> = ({ balance, onGoT
 
     const tickDraw = (now: number) => {
       const elapsed = now - drawStartRef.current;
-      // Oscillate power smoothly between 20% and 100% while held
-      const cycle = ((elapsed / 1200) % 2);
+      const cycle = (elapsed / 1050) % 2;
       const val = cycle <= 1 ? 20 + cycle * 80 : 100 - (cycle - 1) * 80;
       const rounded = Math.round(val);
       currentPowerRef.current = rounded;
@@ -239,15 +289,24 @@ export const ArrowTargetGame: React.FC<ArrowTargetGameProps> = ({ balance, onGoT
   };
 
   const windRad = (wind.angleDeg * Math.PI) / 180;
+  const landedArrowX = lastShot
+    ? (lastShot.tier === 'miss' ? lastShot.pinnedTargetX : targetPos.x) + lastShot.offsetX
+    : 0;
+  const landedArrowY = lastShot
+    ? (lastShot.tier === 'miss' ? lastShot.pinnedTargetY : targetPos.y) + lastShot.offsetY
+    : 0;
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-      {/* Left: Realistic Twilight Archery Range & Interactive Aim Canvas */}
+      {/* Left: Moving Target & Sudden Wind Gust Range */}
       <div className="lg:col-span-7 bg-[#121826] border border-white/10 rounded-2xl p-4 sm:p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2 text-xs font-bold text-amber-400">
             <Wind className="w-4 h-4" aria-hidden="true" />
-            <span>Wind: {wind.speedKmh} km/h</span>
+            <span>
+              {wind.gusting ? 'Sudden Gust: ' : 'Wind: '}
+              {wind.speedKmh} km/h
+            </span>
             <svg viewBox="0 0 24 24" className="w-4 h-4 text-sky-300" aria-hidden="true">
               <g transform={`translate(12,12) rotate(${wind.angleDeg})`}>
                 <line x1="-8" y1="0" x2="7" y2="0" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" />
@@ -255,10 +314,12 @@ export const ArrowTargetGame: React.FC<ArrowTargetGameProps> = ({ balance, onGoT
               </g>
             </svg>
           </div>
-          <span className="text-xs text-slate-400">Click/Drag target to aim · Hold button to draw &amp; release</span>
+          <span className="font-mono tabular-nums text-[11px] font-bold text-slate-400">
+            Miss 55% · Partial 25% · Inner 19.9% · Bullseye 0.1%
+          </span>
         </div>
 
-        {/* Interactive Physics Range */}
+        {/* Interactive Moving-Target Range */}
         <div className="relative rounded-2xl overflow-hidden border border-white/15 aspect-[16/10] bg-[#0b1320] select-none touch-none">
           <svg
             ref={svgRef}
@@ -269,7 +330,7 @@ export const ArrowTargetGame: React.FC<ArrowTargetGameProps> = ({ balance, onGoT
               if (e.buttons > 0) updateAimFromPointer(e.clientX, e.clientY);
             }}
             role="img"
-            aria-label="Interactive Physics Archery Range"
+            aria-label="Moving Arrow Target Range"
           >
             <defs>
               <linearGradient id="rangeTwilightSky" x1="0%" y1="0%" x2="0%" y2="100%">
@@ -287,41 +348,42 @@ export const ArrowTargetGame: React.FC<ArrowTargetGameProps> = ({ balance, onGoT
               </radialGradient>
             </defs>
 
-            {/* Twilight Backdrop + Distant Trees + Turf */}
             <rect width="400" height="160" fill="url(#rangeTwilightSky)" />
             <path d="M0 155 Q 80 128 160 150 T 320 142 T 400 152 L 400 165 L 0 165 Z" fill="#13221c" opacity="0.85" />
             <rect x="0" y="158" width="400" height="82" fill="url(#rangeTurf)" />
 
+            {/* Moving Rail Track Guide */}
+            <line x1="245" y1="212" x2="345" y2="212" stroke="#475569" strokeWidth="3" strokeLinecap="round" />
+
             {/* Wind Flag Pole */}
-            <g transform="translate(215, 118)">
+            <g transform="translate(205, 118)">
               <line x1="0" y1="0" x2="0" y2="55" stroke="#94a3b8" strokeWidth="2.5" />
               <polygon
-                points={`0,2 ${14 + wind.speedKmh * 0.7},${Math.sin(windRad) * 8 + 6} 0,13`}
-                fill="#f43f5e"
-                opacity="0.9"
+                points={`0,2 ${12 + wind.speedKmh * 0.65},${Math.sin(windRad) * 9 + 7} 0,14`}
+                fill={wind.gusting ? '#fbbf24' : '#f43f5e'}
+                opacity="0.92"
               />
             </g>
 
-            {/* 3D Wooden Target Stand & Concentric Target */}
-            <g transform={`translate(${TARGET_CENTER_X}, ${TARGET_CENTER_Y})`}>
-              <line x1="-24" y1="54" x2="-42" y2="96" stroke="#78350f" strokeWidth="6" strokeLinecap="round" />
-              <line x1="24" y1="54" x2="42" y2="96" stroke="#78350f" strokeWidth="6" strokeLinecap="round" />
-              <ellipse cx="0" cy="86" rx="58" ry="11" fill="#000000" opacity="0.45" />
+            {/* Moving 3D Target Board */}
+            <g transform={`translate(${targetPos.x}, ${targetPos.y})`}>
+              <line x1="-22" y1="52" x2="-34" y2={212 - targetPos.y} stroke="#78350f" strokeWidth="5.5" strokeLinecap="round" />
+              <line x1="22" y1="52" x2="34" y2={212 - targetPos.y} stroke="#78350f" strokeWidth="5.5" strokeLinecap="round" />
 
               {/* Outer Straw Rim */}
               <ellipse cx="0" cy="0" rx={TARGET_RADIUS_X + 6} ry={TARGET_RADIUS_Y + 6} fill="url(#strawBoard)" />
-              {/* Outer White/Slate Ring (Partial Deduction Zone) */}
+              {/* Outer Partial Deduction Ring */}
               <ellipse cx="0" cy="0" rx={TARGET_RADIUS_X} ry={TARGET_RADIUS_Y} fill="#e2e8f0" stroke="#475569" strokeWidth="1.5" />
-              {/* Middle Blue Ring */}
-              <ellipse cx="0" cy="0" rx={TARGET_RADIUS_X * 0.62} ry={TARGET_RADIUS_Y * 0.62} fill="#0284c7" stroke="#bae6fd" strokeWidth="1" />
-              {/* Inner Crimson Ring */}
+              {/* Blue Ring */}
+              <ellipse cx="0" cy="0" rx={TARGET_RADIUS_X * 0.56} ry={TARGET_RADIUS_Y * 0.56} fill="#0284c7" stroke="#bae6fd" strokeWidth="1" />
+              {/* Inner Crimson Ring (19.9%) */}
               <ellipse cx="0" cy="0" rx={TARGET_RADIUS_X * 0.34} ry={TARGET_RADIUS_Y * 0.34} fill="#dc2626" stroke="#fecdd3" strokeWidth="1" />
-              {/* Golden Bullseye */}
-              <ellipse cx="0" cy="0" rx={TARGET_RADIUS_X * 0.14} ry={TARGET_RADIUS_Y * 0.14} fill="#f59e0b" stroke="#fef08a" strokeWidth="1.2" />
+              {/* Tiny Golden Bullseye (0.1% — 200x) */}
+              <ellipse cx="0" cy="0" rx={TARGET_RADIUS_X * 0.11} ry={TARGET_RADIUS_Y * 0.11} fill="#f59e0b" stroke="#fef08a" strokeWidth="1.2" />
             </g>
 
-            {/* Recurve Bow on Left */}
-            <g transform="translate(52, 128)">
+            {/* Recurve Bow */}
+            <g transform="translate(50, 128)">
               <path d="M 0 -58 Q 26 0 0 58" fill="none" stroke="#d97706" strokeWidth="4.5" strokeLinecap="round" />
               <line
                 x1="0"
@@ -373,32 +435,24 @@ export const ArrowTargetGame: React.FC<ArrowTargetGameProps> = ({ balance, onGoT
             {/* Landed Arrow */}
             {lastShot && !isFlying && (
               <g>
-                <polyline
-                  points={lastShot.flightPath.map((p) => `${p.x},${p.y}`).join(' ')}
-                  fill="none"
-                  stroke="#94a3b8"
-                  strokeOpacity="0.22"
-                  strokeWidth="1.4"
-                  strokeDasharray="3 4"
-                />
                 <line
-                  x1={lastShot.impactX - 42}
-                  y1={lastShot.impactY - 7}
-                  x2={lastShot.impactX}
-                  y2={lastShot.impactY}
+                  x1={landedArrowX - 42}
+                  y1={landedArrowY - 7}
+                  x2={landedArrowX}
+                  y2={landedArrowY}
                   stroke="#fef3c7"
                   strokeWidth="2.5"
                   strokeLinecap="round"
                 />
                 <polygon
-                  points={`${lastShot.impactX - 42},${lastShot.impactY - 7} ${lastShot.impactX - 51},${lastShot.impactY - 11} ${lastShot.impactX - 47},${lastShot.impactY - 5}`}
-                  fill={lastShot.payout >= lastShot.stake ? '#10b981' : '#f43f5e'}
+                  points={`${landedArrowX - 42},${landedArrowY - 7} ${landedArrowX - 51},${landedArrowY - 11} ${landedArrowX - 47},${landedArrowY - 5}`}
+                  fill={lastShot.net >= 0 ? '#10b981' : lastShot.payout > 0 ? '#f59e0b' : '#f43f5e'}
                 />
                 <circle
-                  cx={lastShot.impactX}
-                  cy={lastShot.impactY}
+                  cx={landedArrowX}
+                  cy={landedArrowY}
                   r="4"
-                  fill={lastShot.payout >= lastShot.stake ? '#10b981' : '#f43f5e'}
+                  fill={lastShot.net >= 0 ? '#10b981' : lastShot.payout > 0 ? '#f59e0b' : '#f43f5e'}
                 />
               </g>
             )}
@@ -409,7 +463,7 @@ export const ArrowTargetGame: React.FC<ArrowTargetGameProps> = ({ balance, onGoT
         <div className="space-y-1.5">
           <div className="flex items-center justify-between text-xs font-mono tabular-nums text-slate-300">
             <span>Bow Draw Power</span>
-            <span className="text-amber-300 font-bold">{drawPower}% (Optimal ~86%)</span>
+            <span className="text-amber-300 font-bold">{drawPower}%</span>
           </div>
           <div className="h-2.5 rounded-full bg-[#0B0F17] border border-white/10 overflow-hidden">
             <div
@@ -443,7 +497,7 @@ export const ArrowTargetGame: React.FC<ArrowTargetGameProps> = ({ balance, onGoT
         )}
       </div>
 
-      {/* Right: Stake & Manual Aim/Shoot Controls */}
+      {/* Right: Stake & Manual Shoot Controls */}
       <div className="lg:col-span-5 space-y-4">
         <div className="bg-[#121826] border border-white/10 rounded-2xl p-5 space-y-4">
           <StakeControls
@@ -461,7 +515,7 @@ export const ArrowTargetGame: React.FC<ArrowTargetGameProps> = ({ balance, onGoT
               <input
                 type="range"
                 min="200"
-                max="370"
+                max="375"
                 value={Math.round(aimX)}
                 disabled={isDrawing || isFlying}
                 onChange={(e) => setAimX(Number(e.target.value))}
@@ -472,8 +526,8 @@ export const ArrowTargetGame: React.FC<ArrowTargetGameProps> = ({ balance, onGoT
               <span className="font-semibold">Aim Vertical</span>
               <input
                 type="range"
-                min="35"
-                max="205"
+                min="30"
+                max="210"
                 value={Math.round(aimY)}
                 disabled={isDrawing || isFlying}
                 onChange={(e) => setAimY(Number(e.target.value))}
@@ -500,20 +554,25 @@ export const ArrowTargetGame: React.FC<ArrowTargetGameProps> = ({ balance, onGoT
                 releaseShot();
               }
             }}
-            className={`w-full h-14 rounded-xl font-black text-sm flex items-center justify-center gap-2 transition-colors select-none cursor-pointer disabled:opacity-50 ${
+            className={`w-full h-14 rounded-2xl font-display font-black text-sm uppercase leading-tight flex flex-col items-center justify-center transition-colors select-none cursor-pointer disabled:opacity-50 shadow-sm ${
               isDrawing
                 ? 'bg-rose-500 text-white'
-                : 'bg-amber-400 hover:bg-amber-300 text-slate-950'
+                : 'bg-[#28a745] hover:bg-[#22c55e] text-white'
             }`}
           >
-            <Crosshair className="w-4 h-4" aria-hidden="true" />
-            <span>
-              {isFlying
-                ? 'Arrow In Flight...'
-                : isDrawing
-                ? `Release to Shoot (${drawPower}%)`
-                : 'Hold to Draw & Release'}
+            <span className="flex items-center gap-1.5">
+              <Crosshair className="w-4 h-4" aria-hidden="true" />
+              <span>
+                {isFlying
+                  ? 'Arrow In Flight...'
+                  : isDrawing
+                  ? `Release to Shoot (${drawPower}%)`
+                  : 'Hold to Bet & Shoot'}
+              </span>
             </span>
+            {!isFlying && !isDrawing && (
+              <span className="tabular-nums text-xs opacity-95">{formatRupees(Number(stake) || 0)}</span>
+            )}
           </button>
 
           {recentShots.length > 0 && (

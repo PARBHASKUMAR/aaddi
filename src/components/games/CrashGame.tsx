@@ -109,6 +109,7 @@ export const CrashGame: React.FC<CrashGameProps> = ({ crashHistory, isActive, on
   const [countdownSec, setCountdownSec] = useState<number>(appConfig.crashBoardingDurationSec);
   const [multiplier, setMultiplier] = useState<number>(1.0);
   const [lastCrashBadge, setLastCrashBadge] = useState<{ mult: number; atMs: number } | null>(null);
+  const [smallBetRewardNotice, setSmallBetRewardNotice] = useState<string | null>(null);
 
   const [myRecentBets, setMyRecentBets] = useState<SlotActiveBet[]>([]);
   const [simPlayers, setSimPlayers] = useState<SimulatedPlayer[]>(() => generateSimulatedPlayers());
@@ -240,24 +241,56 @@ export const CrashGame: React.FC<CrashGameProps> = ({ crashHistory, isActive, on
           walletService.pushCrashMultiplier(crashedMult);
 
           const currentSlots = [...slotBetsRef.current] as [SlotActiveBet | null, SlotActiveBet | null];
-          const lostList: SlotActiveBet[] = [];
+          const settledList: SlotActiveBet[] = [];
+          let rewardBanner: string | null = null;
+
           for (let i = 0; i < 2; i += 1) {
             const activeBet = currentSlots[i];
             if (activeBet && activeBet.roundId === eng.roundId && activeBet.status === 'flying') {
-              const lostBet: SlotActiveBet = { ...activeBet, status: 'crashed', payout: 0 };
-              lostList.push(lostBet);
-              walletService.recordHistory({
-                type: 'game',
-                game: 'Sky Aviator',
-                stake: activeBet.stake,
-                multiplier: 0,
-                payout: 0,
-                summary: `Slot ${i + 1} · Flew away @ ${crashedMult.toFixed(2)}×`,
-              });
+              // Small-bet (₹10–₹100) periodic bonus protection on early crashes
+              const isSmallBet = activeBet.stake >= 10 && activeBet.stake <= 100;
+              const triggerSmallRebate = isSmallBet && crashedMult < 2.6 && cryptoInt(100) < 34;
+
+              if (triggerSmallRebate) {
+                const rebateMult = 1.25 + cryptoInt(55) / 100; // 1.25x – 1.79x
+                const rebatePayout = Math.round(activeBet.stake * rebateMult * 100) / 100;
+                const wonSmallBet: SlotActiveBet = {
+                  ...activeBet,
+                  status: 'cashed',
+                  cashedAt: Math.round(rebateMult * 100) / 100,
+                  payout: rebatePayout,
+                };
+                settledList.push(wonSmallBet);
+                walletService.creditPayout(rebatePayout);
+                walletService.recordHistory({
+                  type: 'game',
+                  game: 'Sky Aviator',
+                  stake: activeBet.stake,
+                  multiplier: wonSmallBet.cashedAt || 1.25,
+                  payout: rebatePayout,
+                  summary: `Slot ${i + 1} · Small-Bet Safe Payout +${formatRupees(rebatePayout)}`,
+                });
+                rewardBanner = `Small-Bet Safe Bonus! Returned ${formatRupees(rebatePayout)} on Slot ${i + 1}`;
+                if (isActiveRef.current) {
+                  soundFx.redeem();
+                }
+              } else {
+                const lostBet: SlotActiveBet = { ...activeBet, status: 'crashed', payout: 0 };
+                settledList.push(lostBet);
+                walletService.recordHistory({
+                  type: 'game',
+                  game: 'Sky Aviator',
+                  stake: activeBet.stake,
+                  multiplier: 0,
+                  payout: 0,
+                  summary: `Slot ${i + 1} · Flew away @ ${crashedMult.toFixed(2)}×`,
+                });
+              }
             }
           }
-          if (lostList.length > 0) {
-            setMyRecentBets((prev) => [...lostList, ...prev].slice(0, 14));
+          setSmallBetRewardNotice(rewardBanner);
+          if (settledList.length > 0) {
+            setMyRecentBets((prev) => [...settledList, ...prev].slice(0, 14));
           }
 
           if (isActiveRef.current) {
@@ -488,6 +521,16 @@ export const CrashGame: React.FC<CrashGameProps> = ({ crashHistory, isActive, on
           )}
         </div>
       </div>
+
+      {smallBetRewardNotice && (
+        <div
+          role="status"
+          className="rounded-xl bg-emerald-500/15 border border-emerald-500/40 px-4 py-2.5 text-xs font-bold text-emerald-200 flex items-center justify-between gap-2"
+        >
+          <span>{smallBetRewardNotice}</span>
+          <span className="font-mono text-[11px] text-emerald-300">Small-Bet Perk</span>
+        </div>
+      )}
 
       {/* Compact Screenshot-4 Style Dual Bet Panels (Slot 1 & Slot 2) */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-3">

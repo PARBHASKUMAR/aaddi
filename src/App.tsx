@@ -28,15 +28,17 @@ import { DiceGame } from './components/games/DiceGame';
 import { VortexGame } from './components/games/VortexGame';
 import { ChickenRoadGame } from './components/games/ChickenRoadGame';
 import { ArrowTargetGame } from './components/games/ArrowTargetGame';
+import { TempleSpinGame } from './components/games/TempleSpinGame';
 
 const GAME_TITLES: Record<GameId, { title: string; subtitle: string }> = {
   aviator: { title: 'Sky Aviator', subtitle: '12s Bet Loop · Up to 500×' },
-  chicken: { title: 'Chicken Road', subtitle: 'Single-Line Camera Highway · 4 Tiers' },
-  vortex: { title: 'Vortex Wheel', subtitle: '3 Rings · Cash Out, Snail & Skull' },
+  chicken: { title: 'Chicken Road', subtitle: '3D Camera Highway · 4 Tiers' },
+  vortex: { title: 'Vortex Wheel', subtitle: '3D Concentric Rings · Cash Out, Snail & Skull' },
+  temple: { title: 'Temple Guardian 1000×', subtitle: '3×3 Gemstone Reels · Up to 1000× Bonus Orb' },
   color: { title: 'Color Prediction', subtitle: '30s Fast Draw · Green, Violet, Red & 0–9' },
-  mines: { title: 'Mines 5×5', subtitle: 'Uncover Gems · Custom 1–24 Mines' },
+  mines: { title: 'Mines 5×5', subtitle: '3D Vault Gems · Custom 1–24 Mines' },
   dice: { title: 'Dice Over/Under', subtitle: 'Threshold Slider 5–95 · Instant Roll' },
-  arrow: { title: 'Arrow Target', subtitle: 'Physics Bow & Wind · Partial Ring Returns' },
+  arrow: { title: 'Arrow Target', subtitle: 'Moving Target · 0.1% Bullseye (200×)' },
 };
 
 export default function App() {
@@ -306,6 +308,10 @@ export default function App() {
               {activeGame === 'arrow' && (
                 <ArrowTargetGame balance={wallet.balance} onGoToRefer={() => switchTab('refer')} />
               )}
+
+              {activeGame === 'temple' && (
+                <TempleSpinGame balance={wallet.balance} onGoToRefer={() => switchTab('refer')} />
+              )}
             </div>
           )}
 
@@ -370,7 +376,7 @@ export default function App() {
       <footer className="border-t border-slate-200 bg-white py-4 px-4 sm:px-6 text-xs text-slate-500">
         <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2">
           <span className="font-semibold text-slate-700">{appConfig.appName}</span>
-          <span>7 Playable Games · Daily Rewards & Level Progression</span>
+          <span>8 Playable Games · Daily Rewards & Level Progression</span>
         </div>
       </footer>
 

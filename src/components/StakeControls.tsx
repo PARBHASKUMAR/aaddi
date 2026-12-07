@@ -1,4 +1,5 @@
 import React from 'react';
+import { Minus, Plus } from 'lucide-react';
 import { formatRupees } from '../types/arena';
 import { soundFx } from '../utils/soundFx';
 
@@ -14,7 +15,7 @@ interface StakeControlsProps {
   compact?: boolean;
 }
 
-const PRESETS = [50, 100, 500, 1000];
+export const AVIATOR_QUICK_CHIPS = [10, 100, 500, 1000];
 
 export const StakeControls: React.FC<StakeControlsProps> = ({
   stake,
@@ -31,23 +32,36 @@ export const StakeControls: React.FC<StakeControlsProps> = ({
 
   const applyValue = (val: number) => {
     soundFx.click();
-    const clamped = Math.max(minStake, Math.min(Math.floor(balance), Math.floor(val)));
-    onStakeChange(String(balance < minStake ? Math.floor(balance) : clamped));
+    const maxCap = Math.max(minStake, Math.floor(balance));
+    const clamped = Math.max(minStake, Math.min(maxCap, Math.floor(val)));
+    onStakeChange(String(balance < minStake ? Math.max(minStake, Math.floor(val)) : clamped));
   };
 
   return (
-    <div className={compact ? 'space-y-2.5' : 'space-y-3'}>
+    <div className={compact ? 'space-y-2' : 'space-y-2.5'}>
       <div className="flex items-center justify-between text-xs text-slate-400">
-        <label htmlFor={inputId} className="font-medium text-slate-300">
-          Stake Amount
+        <label htmlFor={inputId} className="font-display font-bold text-slate-300">
+          Bet Amount
         </label>
-        <span className="tabular-nums font-mono">
-          Avail: {formatRupees(balance)}
+        <span className="font-display tabular-nums text-[11px] font-semibold text-slate-400">
+          Avail: <strong className="text-emerald-400">{formatRupees(balance)}</strong>
         </span>
       </div>
 
-      <div className="flex items-stretch gap-2">
-        <div className="relative flex-1">
+      {/* Aviator-Style Rounded Stepper */}
+      <div className="h-10 rounded-full bg-[#0B0F17] border border-white/10 px-1.5 flex items-center justify-between gap-2">
+        <button
+          type="button"
+          disabled={disabled || numericStake <= minStake}
+          onClick={() => applyValue(Math.max(minStake, numericStake - 10))}
+          aria-label="Decrease bet amount"
+          className="w-7 h-7 rounded-full bg-[#222734] hover:bg-[#2d3446] text-white flex items-center justify-center transition-colors cursor-pointer disabled:opacity-40 shrink-0"
+        >
+          <Minus className="w-3.5 h-3.5" aria-hidden="true" />
+        </button>
+
+        <div className="flex-1 flex items-center justify-center gap-0.5 min-w-0">
+          <span className="font-display text-xs font-extrabold text-slate-400">₹</span>
           <input
             id={inputId}
             type="number"
@@ -58,51 +72,37 @@ export const StakeControls: React.FC<StakeControlsProps> = ({
             value={stake}
             disabled={disabled}
             onChange={(e) => onStakeChange(e.target.value)}
-            className="w-full h-11 px-3.5 rounded-xl bg-[#0B0F17] border border-white/10 text-slate-100 font-mono tabular-nums text-sm focus:outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/25 disabled:opacity-50"
+            className="w-24 bg-transparent text-center font-display tabular-nums text-sm font-extrabold text-white focus:outline-none disabled:opacity-50"
             placeholder="100"
           />
         </div>
 
         <button
           type="button"
-          disabled={disabled || balance <= 0}
-          onClick={() => applyValue(Math.max(minStake, numericStake / 2))}
-          className="h-11 px-3 rounded-xl bg-[#1A2234] border border-white/10 text-xs font-medium text-slate-200 hover:bg-slate-800 disabled:opacity-40 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+          disabled={disabled}
+          onClick={() => applyValue(numericStake + 10)}
+          aria-label="Increase bet amount"
+          className="w-7 h-7 rounded-full bg-[#222734] hover:bg-[#2d3446] text-white flex items-center justify-center transition-colors cursor-pointer disabled:opacity-40 shrink-0"
         >
-          1/2
-        </button>
-        <button
-          type="button"
-          disabled={disabled || balance <= 0}
-          onClick={() => applyValue(Math.max(minStake, numericStake * 2))}
-          className="h-11 px-3 rounded-xl bg-[#1A2234] border border-white/10 text-xs font-medium text-slate-200 hover:bg-slate-800 disabled:opacity-40 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
-        >
-          2×
-        </button>
-        <button
-          type="button"
-          disabled={disabled || balance <= 0}
-          onClick={() => applyValue(balance)}
-          className="h-11 px-3 rounded-xl bg-[#1A2234] border border-white/10 text-xs font-medium text-emerald-300 hover:bg-slate-800 disabled:opacity-40 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
-        >
-          Max
+          <Plus className="w-3.5 h-3.5" aria-hidden="true" />
         </button>
       </div>
 
-      <div className="grid grid-cols-4 gap-2">
-        {PRESETS.map((preset) => (
+      {/* Aviator-Style 10 / 100 / 500 / 1,000 Chip Row */}
+      <div className="grid grid-cols-4 gap-1.5">
+        {AVIATOR_QUICK_CHIPS.map((chip) => (
           <button
-            key={preset}
+            key={chip}
             type="button"
-            disabled={disabled || balance < preset}
-            onClick={() => applyValue(preset)}
-            className={`h-10 rounded-xl border text-xs font-mono tabular-nums font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              numericStake === preset
-                ? 'bg-emerald-500/15 border-emerald-500/60 text-emerald-300'
-                : 'bg-[#0B0F17] border-white/10 text-slate-300 hover:border-white/25'
+            disabled={disabled || balance < chip}
+            onClick={() => applyValue(chip)}
+            className={`h-7 rounded-full font-display tabular-nums text-[11px] font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              numericStake === chip
+                ? 'bg-emerald-500/25 text-emerald-300 border border-emerald-500/50'
+                : 'bg-[#0B0F17] text-slate-300 border border-white/10 hover:border-white/25'
             } disabled:opacity-40`}
           >
-            {formatRupees(preset)}
+            {chip.toLocaleString('en-IN')}
           </button>
         ))}
       </div>

@@ -25,6 +25,7 @@ const GAME_CATALOG: GameCatalogItem[] = [
   { id: 'aviator', title: 'AVIATOR', category: 'live' },
   { id: 'chicken', title: 'CHICKEN ROAD', category: 'arcade' },
   { id: 'vortex', title: 'VORTEX', category: 'arcade' },
+  { id: 'temple', title: 'TEMPLE 1000×', category: 'arcade' },
   { id: 'color', title: 'COLOR WIN', category: 'live' },
   { id: 'mines', title: 'MINES 5×5', category: 'arcade' },
   { id: 'arrow', title: 'ARROW TARGET', category: 'high-risk' },
@@ -32,7 +33,7 @@ const GAME_CATALOG: GameCatalogItem[] = [
 ];
 
 const CATEGORIES = [
-  { id: 'all', label: 'All 7' },
+  { id: 'all', label: 'All 8' },
   { id: 'live', label: 'Live' },
   { id: 'arcade', label: 'Arcade' },
   { id: 'high-risk', label: 'High Risk' },

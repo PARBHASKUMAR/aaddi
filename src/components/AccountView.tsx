@@ -6,10 +6,13 @@ import {
   Edit3,
   Gift,
   History,
+  Lock,
   LogOut,
   Trophy,
+  Unlock,
   Volume2,
   VolumeX,
+  Wallet,
 } from 'lucide-react';
 import { walletService } from '../services/walletService.js';
 import { NavTab, PlayerProfile, formatRupees, getXpForNextLevel } from '../types/arena';
@@ -36,7 +39,12 @@ export const AccountView: React.FC<AccountViewProps> = ({
   const [nameDraft, setNameDraft] = useState(profile.displayName);
   const [copiedUid, setCopiedUid] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [passInput, setPassInput] = useState('');
+  const [vaultError, setVaultError] = useState<string | null>(null);
+  const [manualCode, setManualCode] = useState('');
 
+  const vaultUnlocked = walletService.isVaultUnlocked();
+  const vaultCodes = walletService.getPromoCodeList();
   const nextXp = getXpForNextLevel(level);
   const xpPct = Math.min(100, Math.round((xp / nextXp) * 100));
 
@@ -59,6 +67,31 @@ export const AccountView: React.FC<AccountViewProps> = ({
     }
     setCopiedUid(true);
     window.setTimeout(() => setCopiedUid(false), 1500);
+  };
+
+  const handleUnlockVault = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setVaultError(null);
+    const res = await walletService.verifyVaultPasscode(passInput);
+    if (res.ok) {
+      soundFx.redeem();
+      setPassInput('');
+      setStatusMsg(res.message);
+    } else {
+      soundFx.mine();
+      setVaultError(res.message);
+    }
+  };
+
+  const handleClaimVaultCode = (code: string) => {
+    const res = walletService.claimPromoCode(code);
+    if (res.ok) {
+      soundFx.redeem();
+      setManualCode('');
+    } else {
+      soundFx.mine();
+    }
+    setStatusMsg(res.message);
   };
 
   return (
@@ -215,6 +248,120 @@ export const AccountView: React.FC<AccountViewProps> = ({
           {statusMsg}
         </div>
       )}
+
+      {/* Compact Passcode-Protected Redeem Code Wallet (₹100 – ₹10,000) */}
+      <section className="bg-white border border-slate-200 rounded-2xl p-4 shadow-xs space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <span className="w-7 h-7 rounded-lg bg-slate-900 text-amber-300 flex items-center justify-center shrink-0">
+              <Wallet className="w-3.5 h-3.5" aria-hidden="true" />
+            </span>
+            <div>
+              <h2 className="font-display text-sm font-bold text-slate-900 leading-tight">Redeem Wallet</h2>
+              <p className="text-[11px] text-slate-500 leading-tight">₹100 – ₹10,000 Vault Codes</p>
+            </div>
+          </div>
+
+          {vaultUnlocked ? (
+            <button
+              type="button"
+              onClick={() => {
+                soundFx.click();
+                walletService.lockVault();
+              }}
+              className="h-7 px-2.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-semibold flex items-center gap-1 cursor-pointer"
+            >
+              <Lock className="w-3 h-3" aria-hidden="true" />
+              <span>Lock</span>
+            </button>
+          ) : (
+            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500">
+              <Lock className="w-3 h-3" aria-hidden="true" />
+              <span>Locked</span>
+            </span>
+          )}
+        </div>
+
+        {!vaultUnlocked ? (
+          <form onSubmit={handleUnlockVault} className="space-y-2">
+            <div className="flex items-center gap-2">
+              <input
+                type="password"
+                value={passInput}
+                onChange={(e) => {
+                  setPassInput(e.target.value);
+                  setVaultError(null);
+                }}
+                placeholder="Enter passcode"
+                aria-label="Vault passcode"
+                autoComplete="off"
+                className="flex-1 h-9 px-3 rounded-lg bg-[#F6F7FB] border border-slate-200 text-xs text-slate-900 focus:outline-none focus:border-[#F25C54]"
+              />
+              <button
+                type="submit"
+                className="h-9 px-3.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer shrink-0"
+              >
+                <Unlock className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Open</span>
+              </button>
+            </div>
+            {vaultError && (
+              <p role="alert" className="text-[11px] font-medium text-rose-600">
+                {vaultError}
+              </p>
+            )}
+          </form>
+        ) : (
+          <div className="space-y-2.5">
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                handleClaimVaultCode(manualCode);
+              }}
+              className="flex items-center gap-2"
+            >
+              <input
+                type="text"
+                value={manualCode}
+                onChange={(e) => setManualCode(e.target.value.toUpperCase())}
+                placeholder="Enter vault code"
+                aria-label="Redeem vault code"
+                className="flex-1 h-8 px-2.5 rounded-lg bg-[#F6F7FB] border border-slate-200 font-mono text-xs uppercase text-slate-900 focus:outline-none focus:border-[#F25C54]"
+              />
+              <button
+                type="submit"
+                className="h-8 px-3 rounded-lg bg-[#F25C54] hover:bg-[#e14b43] text-white text-xs font-bold cursor-pointer shrink-0"
+              >
+                Claim
+              </button>
+            </form>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              {vaultCodes.map((item) => (
+                <div
+                  key={item.code}
+                  className="rounded-xl bg-[#F6F7FB] border border-slate-200 px-2.5 py-2 flex items-center justify-between gap-1.5"
+                >
+                  <div className="min-w-0">
+                    <div className="font-mono text-[10px] font-bold text-slate-600 truncate">{item.code}</div>
+                    <div className="font-mono tabular-nums text-xs font-extrabold text-slate-900">
+                      +{formatRupees(item.amount)}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={item.claimed}
+                    onClick={() => handleClaimVaultCode(item.code)}
+                    className="h-6 px-2 rounded-md bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-200 disabled:text-slate-400 text-white text-[10px] font-bold cursor-pointer disabled:cursor-not-allowed shrink-0"
+                  >
+                    {item.claimed ? 'Done' : 'Get'}
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+      </section>
 
       <section className="bg-white border border-slate-200 rounded-2xl divide-y divide-slate-100 shadow-xs overflow-hidden">
         <div className="p-4 sm:p-5 flex items-center justify-between gap-4">

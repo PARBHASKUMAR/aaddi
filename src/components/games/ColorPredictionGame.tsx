@@ -494,13 +494,18 @@ export const ColorPredictionGame: React.FC<ColorPredictionGameProps> = ({
             type="button"
             disabled={phase !== 'OPEN' || isSubmitting}
             onClick={handlePlaceEntry}
-            className="w-full h-12 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-sm transition-colors active:scale-[0.99] disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+            className="w-full h-14 rounded-2xl bg-[#28a745] hover:bg-[#22c55e] text-white font-display font-black text-sm uppercase leading-tight flex flex-col items-center justify-center transition-colors active:scale-[0.99] disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer shadow-sm"
           >
-            {phase === 'OPEN'
-              ? `Submit Entry (${formatRupees(Number(stake) || 0)})`
-              : phase === 'LOCKED'
-              ? `Locked (${secondsLeft}s)`
-              : 'Settling Round...'}
+            <span>
+              {phase === 'OPEN'
+                ? 'Place Bet'
+                : phase === 'LOCKED'
+                ? `Locked (${secondsLeft}s)`
+                : 'Settling Round...'}
+            </span>
+            {phase === 'OPEN' && (
+              <span className="tabular-nums text-xs opacity-95">{formatRupees(Number(stake) || 0)}</span>
+            )}
           </button>
 
           <div className="pt-4 border-t border-white/10 space-y-2">

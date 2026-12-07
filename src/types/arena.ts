@@ -1,4 +1,4 @@
-export type GameId = 'color' | 'mines' | 'aviator' | 'vortex' | 'chicken' | 'dice' | 'arrow';
+export type GameId = 'color' | 'mines' | 'aviator' | 'vortex' | 'chicken' | 'dice' | 'arrow' | 'temple';
 export type NavTab = 'home' | 'activity' | 'refer' | 'promotion' | 'account';
 
 export interface HistoryRecord {
