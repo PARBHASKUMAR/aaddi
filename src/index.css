@@ -59,6 +59,19 @@
   animation: carRushDown 260ms cubic-bezier(0.2, 0.85, 0.3, 1) forwards;
 }
 
+@keyframes reelTumble {
+  0% {
+    transform: translateY(0%);
+  }
+  100% {
+    transform: translateY(-50%);
+  }
+}
+
+.animate-reel-tumble {
+  animation: reelTumble 240ms linear infinite;
+}
+
 /* Custom range slider for Dice & game thresholds */
 input[type="range"].arena-slider {
   -webkit-appearance: none;

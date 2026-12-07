@@ -296,7 +296,7 @@ export const ReferEarnView: React.FC<ReferEarnViewProps> = ({ profile, balance, 
                 <Tag className="w-4 h-4 text-[#F25C54]" aria-hidden="true" />
                 <h3 className="text-sm font-bold text-slate-900">Redeem Code</h3>
               </div>
-              <span className="text-[11px] text-slate-400 font-mono">See Promotion for list</span>
+              <span className="text-[11px] text-slate-400 font-mono">Account Redeem Vault</span>
             </div>
 
             <form onSubmit={handleClaimPromo} className="flex gap-2">

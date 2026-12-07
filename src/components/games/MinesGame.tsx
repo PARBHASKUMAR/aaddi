@@ -1,12 +1,12 @@
-import React, { useMemo, useState } from 'react';
-import { Sparkles } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Minus, Plus, Sparkles } from 'lucide-react';
 import mineGemImg from '../../assets/images/mine_gem_3d_1796646945316.jpg';
 import mineBombImg from '../../assets/images/mine_bomb_3d_1796646945427.jpg';
 import { walletService } from '../../services/walletService.js';
 import { formatRupees } from '../../types/arena';
 import { cryptoInt, cryptoShuffle } from '../../utils/cryptoRng';
 import { soundFx } from '../../utils/soundFx';
-import { StakeControls } from '../StakeControls';
+import { AVIATOR_QUICK_CHIPS } from '../StakeControls';
 
 interface MinesGameProps {
   balance: number;
@@ -14,11 +14,8 @@ interface MinesGameProps {
 }
 
 type MinesPhase = 'SETUP' | 'ACTIVE' | 'WON' | 'BUSTED';
+type BetTabMode = 'bet' | 'auto';
 
-/**
- * Combinatorial Mines multiplier with transparent 2% house edge:
- * M(k) = 0.98 * product_{i=0..k-1} ((25 - i) / (25 - mineCount - i))
- */
 function calculateMinesMultiplier(mineCount: number, safeRevealed: number): number {
   if (safeRevealed <= 0) return 1;
   let prob = 1;
@@ -38,8 +35,11 @@ function generateMineSet(mineCount: number): Set<number> {
 const MINE_PRESETS = [1, 3, 5, 10, 15];
 
 export const MinesGame: React.FC<MinesGameProps> = ({ balance, onGoToRefer }) => {
-  const [stake, setStake] = useState<string>('100');
+  const [betTab, setBetTab] = useState<BetTabMode>('bet');
+  const [stake, setStake] = useState<number>(100);
   const [mineCount, setMineCount] = useState<number>(3);
+  const [autoTargetGems, setAutoTargetGems] = useState<number>(3);
+
   const [phase, setPhase] = useState<MinesPhase>('SETUP');
   const [activeStake, setActiveStake] = useState<number>(0);
   const [mines, setMines] = useState<Set<number>>(new Set());
@@ -47,6 +47,17 @@ export const MinesGame: React.FC<MinesGameProps> = ({ balance, onGoToRefer }) =>
   const [hitMineIndex, setHitMineIndex] = useState<number | null>(null);
   const [stakeError, setStakeError] = useState<string | null>(null);
   const [isLocked, setIsLocked] = useState(false);
+
+  const autoTimerRef = useRef<number | null>(null);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (autoTimerRef.current !== null) window.clearTimeout(autoTimerRef.current);
+    };
+  }, []);
 
   const safeTotal = 25 - mineCount;
   const gemsRevealed = revealed.length;
@@ -72,12 +83,45 @@ export const MinesGame: React.FC<MinesGameProps> = ({ balance, onGoToRefer }) =>
     return steps;
   }, [mineCount, gemsRevealed, safeTotal]);
 
+  const adjustStake = (nextVal: number) => {
+    if (phase === 'ACTIVE' || isLocked) return;
+    soundFx.click();
+    setStakeError(null);
+    setStake(Math.max(10, Math.min(20000, Math.round(nextVal))));
+  };
+
+  const finishCashOut = (finalRevealedCount: number, roundStake: number, roundMineCount: number) => {
+    if (finalRevealedCount < 1) return;
+    setIsLocked(true);
+
+    const finalMult = calculateMinesMultiplier(roundMineCount, finalRevealedCount);
+    const payout = Math.round(roundStake * finalMult * 100) / 100;
+
+    walletService.creditPayout(payout);
+    walletService.recordHistory({
+      type: 'game',
+      game: 'Mines',
+      stake: roundStake,
+      multiplier: finalMult,
+      payout,
+      summary: `${roundMineCount} mines · Cashed out after ${finalRevealedCount} safe ${
+        finalRevealedCount === 1 ? 'gem' : 'gems'
+      } (${finalMult.toFixed(2)}×)`,
+    });
+
+    soundFx.cashOut();
+    setPhase('WON');
+    window.setTimeout(() => {
+      if (mountedRef.current) setIsLocked(false);
+    }, 180);
+  };
+
   const handleStartRound = () => {
     if (isLocked || phase === 'ACTIVE') return;
     setIsLocked(true);
     setStakeError(null);
 
-    const res = walletService.placeStake(Number(stake));
+    const res = walletService.placeStake(stake);
     if (!res.ok) {
       setStakeError(res.error || 'Invalid stake');
       setIsLocked(false);
@@ -85,36 +129,53 @@ export const MinesGame: React.FC<MinesGameProps> = ({ balance, onGoToRefer }) =>
     }
 
     soundFx.click();
+    const freshMines = generateMineSet(mineCount);
     setActiveStake(res.stake);
-    setMines(generateMineSet(mineCount));
+    setMines(freshMines);
     setRevealed([]);
     setHitMineIndex(null);
     setPhase('ACTIVE');
-    window.setTimeout(() => setIsLocked(false), 150);
-  };
 
-  const finishCashOut = (finalRevealedCount: number) => {
-    if (isLocked || phase !== 'ACTIVE' || finalRevealedCount < 1) return;
-    setIsLocked(true);
+    if (betTab === 'auto') {
+      const targetHits = Math.max(1, Math.min(25 - mineCount, autoTargetGems));
+      const allIndices = cryptoShuffle(Array.from({ length: 25 }, (_, i) => i));
+      const picks = allIndices.slice(0, targetHits);
+      const revealedSeq: number[] = [];
 
-    const finalMult = calculateMinesMultiplier(mineCount, finalRevealedCount);
-    const payout = Math.round(activeStake * finalMult * 100) / 100;
+      for (const tile of picks) {
+        if (freshMines.has(tile)) {
+          autoTimerRef.current = window.setTimeout(() => {
+            if (!mountedRef.current) return;
+            setRevealed(revealedSeq);
+            setHitMineIndex(tile);
+            setPhase('BUSTED');
+            soundFx.mine();
+            walletService.recordHistory({
+              type: 'game',
+              game: 'Mines',
+              stake: res.stake,
+              multiplier: 0,
+              payout: 0,
+              summary: `${mineCount} mines · Auto hit mine on #${tile + 1}`,
+            });
+            setIsLocked(false);
+          }, 260);
+          return;
+        }
+        revealedSeq.push(tile);
+      }
 
-    walletService.creditPayout(payout);
-    walletService.recordHistory({
-      type: 'game',
-      game: 'Mines',
-      stake: activeStake,
-      multiplier: finalMult,
-      payout,
-      summary: `${mineCount} mines · Cashed out after ${finalRevealedCount} safe ${
-        finalRevealedCount === 1 ? 'gem' : 'gems'
-      } (${finalMult.toFixed(2)}×)`,
-    });
+      autoTimerRef.current = window.setTimeout(() => {
+        if (!mountedRef.current) return;
+        setRevealed(revealedSeq);
+        finishCashOut(revealedSeq.length, res.stake, mineCount);
+      }, 280);
+      return;
+    }
 
-    soundFx.cashOut();
-    setPhase('WON');
-    window.setTimeout(() => setIsLocked(false), 180);
+    window.setTimeout(() => {
+      if (mountedRef.current) setIsLocked(false);
+    }, 150);
   };
 
   const handleTileClick = (index: number) => {
@@ -136,7 +197,9 @@ export const MinesGame: React.FC<MinesGameProps> = ({ balance, onGoToRefer }) =>
         summary: `${mineCount} mines · Hit mine on tile #${index + 1} after ${revealed.length} safe reveals`,
       });
 
-      window.setTimeout(() => setIsLocked(false), 200);
+      window.setTimeout(() => {
+        if (mountedRef.current) setIsLocked(false);
+      }, 200);
       return;
     }
 
@@ -145,7 +208,7 @@ export const MinesGame: React.FC<MinesGameProps> = ({ balance, onGoToRefer }) =>
     soundFx.gem(nextRevealed.length);
 
     if (nextRevealed.length === safeTotal) {
-      finishCashOut(nextRevealed.length);
+      finishCashOut(nextRevealed.length, activeStake, mineCount);
     }
   };
 
@@ -163,9 +226,9 @@ export const MinesGame: React.FC<MinesGameProps> = ({ balance, onGoToRefer }) =>
   const isBoardRevealed = phase === 'WON' || phase === 'BUSTED';
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-      {/* Left: 5x5 Interactive Grid & Telemetry */}
-      <div className="lg:col-span-7 bg-[#121826] border border-white/10 rounded-2xl p-5 sm:p-6 space-y-5">
+    <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+      {/* Left: 5x5 Interactive Grid & 3-Column Telemetry */}
+      <div className="lg:col-span-7 bg-[#121826] border border-white/10 rounded-2xl p-4 sm:p-6 space-y-5">
         <div className="grid grid-cols-3 gap-3 bg-[#0B0F17] border border-white/10 rounded-xl p-3.5">
           <div>
             <div className="text-[11px] text-slate-400">Safe Gems</div>
@@ -282,9 +345,7 @@ export const MinesGame: React.FC<MinesGameProps> = ({ balance, onGoToRefer }) =>
           >
             <div>
               <div className="text-sm font-semibold">
-                {phase === 'WON'
-                  ? `Cashed Out @ ${currentMultiplier.toFixed(2)}×`
-                  : 'Mine Triggered — Round Ended'}
+                {phase === 'WON' ? `Cashed Out @ ${currentMultiplier.toFixed(2)}×` : 'Mine Triggered — Round Ended'}
               </div>
               <div className="text-xs opacity-80">
                 {phase === 'WON'
@@ -299,19 +360,134 @@ export const MinesGame: React.FC<MinesGameProps> = ({ balance, onGoToRefer }) =>
         )}
       </div>
 
-      {/* Right: Stake, Mine Count, Action & Rules */}
-      <div className="lg:col-span-5 space-y-5">
-        <div className="bg-[#121826] border border-white/10 rounded-2xl p-5 sm:p-6 space-y-5">
-          <StakeControls
-            stake={stake}
-            onStakeChange={setStake}
-            balance={balance}
-            disabled={phase === 'ACTIVE' || isLocked}
-            error={stakeError}
-            onGoToRefer={onGoToRefer}
-          />
+      {/* Right: Unified Sky Aviator Betting Panel */}
+      <div className="lg:col-span-5 space-y-4">
+        <div className="rounded-2xl bg-[#161922] border border-white/10 p-4 space-y-3.5">
+          {/* Aviator Bet | Auto Switch Header */}
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-bold text-slate-400">Mines Stake</span>
+            <div className="inline-flex rounded-full bg-[#0b0e14] border border-white/10 p-0.5">
+              {(['bet', 'auto'] as const).map((t) => (
+                <button
+                  key={t}
+                  type="button"
+                  disabled={phase === 'ACTIVE'}
+                  onClick={() => {
+                    soundFx.click();
+                    setBetTab(t);
+                  }}
+                  className={`h-6 px-3.5 rounded-full text-[11px] font-bold capitalize transition-colors cursor-pointer disabled:opacity-45 ${
+                    betTab === t ? 'bg-[#252a36] text-white' : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  {t}
+                </button>
+              ))}
+            </div>
+            <span className="font-mono tabular-nums text-[11px] font-bold text-emerald-400">
+              {formatRupees(balance)}
+            </span>
+          </div>
 
-          <div className="space-y-2.5">
+          {/* Aviator Left Stepper/Chips + Right Green Bet / Amber Cash Out Button */}
+          <div className="grid grid-cols-12 gap-2.5 items-stretch">
+            <div className="col-span-6 space-y-1.5">
+              <div className="h-9 rounded-full bg-[#0b0e14] border border-white/10 px-1.5 flex items-center justify-between">
+                <button
+                  type="button"
+                  disabled={phase === 'ACTIVE' || isLocked || stake <= 10}
+                  onClick={() => adjustStake(stake - 10)}
+                  aria-label="Decrease bet amount"
+                  className="w-6 h-6 rounded-full bg-[#222734] text-white flex items-center justify-center cursor-pointer disabled:opacity-40"
+                >
+                  <Minus className="w-3 h-3" />
+                </button>
+                <span className="font-display tabular-nums text-xs font-extrabold text-white">
+                  {stake.toFixed(2)}
+                </span>
+                <button
+                  type="button"
+                  disabled={phase === 'ACTIVE' || isLocked}
+                  onClick={() => adjustStake(stake + 10)}
+                  aria-label="Increase bet amount"
+                  className="w-6 h-6 rounded-full bg-[#222734] text-white flex items-center justify-center cursor-pointer disabled:opacity-40"
+                >
+                  <Plus className="w-3 h-3" />
+                </button>
+              </div>
+
+              <div className="grid grid-cols-2 gap-1">
+                {AVIATOR_QUICK_CHIPS.map((chip) => (
+                  <button
+                    key={chip}
+                    type="button"
+                    disabled={phase === 'ACTIVE' || isLocked || balance < chip}
+                    onClick={() => adjustStake(chip)}
+                    className={`h-6 rounded-full font-display tabular-nums text-[11px] font-bold transition-colors cursor-pointer disabled:opacity-40 ${
+                      stake === chip
+                        ? 'bg-emerald-500/25 text-emerald-300 border border-emerald-500/40'
+                        : 'bg-[#0b0e14] text-slate-300 border border-white/10 hover:border-white/25'
+                    }`}
+                  >
+                    {chip.toLocaleString('en-IN')}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="col-span-6 flex">
+              {phase === 'ACTIVE' ? (
+                <button
+                  type="button"
+                  disabled={gemsRevealed < 1 || isLocked}
+                  onClick={() => finishCashOut(gemsRevealed, activeStake, mineCount)}
+                  className="w-full rounded-2xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-display font-black text-sm leading-tight flex flex-col items-center justify-center transition-colors disabled:opacity-45 cursor-pointer"
+                >
+                  <span className="text-[11px] uppercase">
+                    {gemsRevealed < 1 ? 'Pick 1 Gem' : 'Cash Out'}
+                  </span>
+                  <span className="tabular-nums">
+                    {gemsRevealed < 1 ? `${currentMultiplier.toFixed(2)}×` : formatRupees(currentPayout)}
+                  </span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={isLocked}
+                  onClick={handleStartRound}
+                  className="w-full rounded-2xl bg-[#28a745] hover:bg-[#22c55e] text-white font-display font-black text-sm leading-tight flex flex-col items-center justify-center transition-colors active:scale-[0.98] disabled:opacity-50 cursor-pointer shadow-sm"
+                >
+                  <span className="text-xs uppercase">{betTab === 'auto' ? 'Auto Bet' : 'Bet'}</span>
+                  <span className="tabular-nums">{formatRupees(stake)}</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Auto Target Gems Row when Auto Tab is Selected */}
+          {betTab === 'auto' && (
+            <div className="flex items-center justify-between gap-2 pt-2 border-t border-white/10 text-xs">
+              <label htmlFor="mines-auto-gems" className="text-slate-300 font-semibold">
+                Auto Safe Picks
+              </label>
+              <select
+                id="mines-auto-gems"
+                disabled={phase === 'ACTIVE'}
+                value={autoTargetGems}
+                onChange={(e) => setAutoTargetGems(Number(e.target.value))}
+                className="h-7 px-2.5 rounded-lg bg-[#0b0e14] border border-white/10 font-mono text-xs text-white"
+              >
+                {[1, 2, 3, 4, 5, 7, 10].map((n) => (
+                  <option key={n} value={n}>
+                    {n} Gems ({calculateMinesMultiplier(mineCount, Math.min(n, 25 - mineCount)).toFixed(2)}×)
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          {/* Mine Count Selector */}
+          <div className="space-y-2 pt-2 border-t border-white/10">
             <div className="flex items-center justify-between text-xs">
               <label htmlFor="mine-count-select" className="font-medium text-slate-300">
                 Mine Count (1–24)
@@ -321,7 +497,7 @@ export const MinesGame: React.FC<MinesGameProps> = ({ balance, onGoToRefer }) =>
               </span>
             </div>
 
-            <div className="grid grid-cols-6 gap-2">
+            <div className="grid grid-cols-6 gap-1.5">
               {MINE_PRESETS.map((preset) => (
                 <button
                   key={preset}
@@ -331,7 +507,7 @@ export const MinesGame: React.FC<MinesGameProps> = ({ balance, onGoToRefer }) =>
                     soundFx.click();
                     setMineCount(preset);
                   }}
-                  className={`h-10 rounded-xl border font-mono text-xs font-semibold transition-colors cursor-pointer disabled:opacity-40 ${
+                  className={`h-8 rounded-lg border font-mono text-xs font-semibold transition-colors cursor-pointer disabled:opacity-40 ${
                     mineCount === preset
                       ? 'bg-emerald-500/20 border-emerald-500/60 text-emerald-300'
                       : 'bg-[#0B0F17] border-white/10 text-slate-300 hover:border-white/25'
@@ -346,7 +522,7 @@ export const MinesGame: React.FC<MinesGameProps> = ({ balance, onGoToRefer }) =>
                 value={mineCount}
                 onChange={(e) => setMineCount(Number(e.target.value))}
                 aria-label="Custom mine count"
-                className="h-10 rounded-xl bg-[#0B0F17] border border-white/10 text-slate-200 font-mono text-xs px-1.5 focus:outline-none focus:border-emerald-500 disabled:opacity-40"
+                className="h-8 rounded-lg bg-[#0B0F17] border border-white/10 text-slate-200 font-mono text-xs px-1 focus:outline-none focus:border-emerald-500 disabled:opacity-40"
               >
                 {Array.from({ length: 24 }, (_, i) => i + 1).map((n) => (
                   <option key={n} value={n}>
@@ -357,39 +533,27 @@ export const MinesGame: React.FC<MinesGameProps> = ({ balance, onGoToRefer }) =>
             </div>
           </div>
 
-          {phase === 'ACTIVE' ? (
-            <div className="space-y-2.5">
-              <button
-                type="button"
-                disabled={gemsRevealed < 1 || isLocked}
-                onClick={() => finishCashOut(gemsRevealed)}
-                className="w-full h-13 rounded-2xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-display font-black text-sm transition-colors disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
-              >
-                {gemsRevealed < 1
-                  ? 'Reveal 1 Gem to Cash Out'
-                  : `Cash Out · ${formatRupees(currentPayout)} (${currentMultiplier.toFixed(2)}×)`}
-              </button>
-
-              <button
-                type="button"
-                disabled={isLocked}
-                onClick={handleAutopick}
-                className="w-full h-11 rounded-2xl bg-[#1A2234] hover:bg-slate-800 border border-white/10 text-slate-200 font-display font-bold text-xs flex items-center justify-center gap-2 transition-colors cursor-pointer"
-              >
-                <Sparkles className="w-4 h-4 text-amber-400" aria-hidden="true" />
-                <span>Autopick Safe Tile</span>
-              </button>
-            </div>
-          ) : (
+          {phase === 'ACTIVE' && (
             <button
               type="button"
               disabled={isLocked}
-              onClick={handleStartRound}
-              className="w-full h-14 rounded-2xl bg-[#28a745] hover:bg-[#22c55e] text-white font-display font-black text-sm uppercase leading-tight flex flex-col items-center justify-center transition-colors active:scale-[0.99] disabled:opacity-50 cursor-pointer shadow-sm"
+              onClick={handleAutopick}
+              className="w-full h-10 rounded-xl bg-[#0b0e14] hover:bg-slate-800 border border-white/10 text-slate-200 font-display font-bold text-xs flex items-center justify-center gap-2 transition-colors cursor-pointer"
             >
-              <span>{phase === 'SETUP' ? 'Bet & Start Mines' : 'Bet Again'}</span>
-              <span className="tabular-nums text-xs opacity-95">{formatRupees(Number(stake) || 0)}</span>
+              <Sparkles className="w-4 h-4 text-amber-400" aria-hidden="true" />
+              <span>Autopick Safe Tile</span>
             </button>
+          )}
+
+          {stakeError && (
+            <div className="text-[11px] text-rose-400 flex items-center justify-between gap-2">
+              <span>{stakeError}</span>
+              {onGoToRefer && (
+                <button type="button" onClick={onGoToRefer} className="underline font-bold cursor-pointer">
+                  Get Bonus
+                </button>
+              )}
+            </div>
           )}
         </div>
       </div>

@@ -690,6 +690,11 @@ export const walletService = {
       return { ok: false, message: 'Enter the one-time referral code from Promotion.' };
     }
 
+    const ownReferralCode = String(currentState.profile?.referralCode || '').trim().toUpperCase();
+    if (ownReferralCode && cleanCode === ownReferralCode) {
+      return { ok: false, message: 'You cannot redeem your own referral code.' };
+    }
+
     if (currentState.usedOneTimeRefCodes.includes(cleanCode)) {
       return { ok: false, message: 'This referral code was already used and deleted.' };
     }
@@ -700,6 +705,23 @@ export const walletService = {
 
     if (!cleanInvitee || cleanInvitee.length < 4) {
       return { ok: false, message: 'Enter your joined friend’s email or 10-digit phone number.' };
+    }
+
+    const ownContact = String(currentState.profile?.contactValue || '').trim();
+    const ownContactDigits = ownContact.replace(/\D/g, '').slice(-10);
+    const inviteeDigits = cleanInvitee.replace(/\D/g, '').slice(-10);
+    const inviteeLower = cleanInvitee.toLowerCase();
+    const ownUid = String(currentState.profile?.uid || '').trim().toLowerCase();
+    const ownDisplayName = String(currentState.profile?.displayName || '').trim().toLowerCase();
+
+    const matchesOwnPhone = ownContactDigits.length === 10 && inviteeDigits === ownContactDigits;
+    const matchesOwnEmail = Boolean(ownContact) && inviteeLower === ownContact.toLowerCase();
+    const matchesOwnUid = Boolean(ownUid) && inviteeLower === ownUid;
+    const matchesOwnName =
+      Boolean(ownDisplayName) && ownDisplayName !== 'guest player' && inviteeLower === ownDisplayName;
+
+    if (matchesOwnPhone || matchesOwnEmail || matchesOwnUid || matchesOwnName) {
+      return { ok: false, message: 'You cannot redeem a referral using your own phone number, email, or account.' };
     }
 
     const reward = appConfig.referralRewardAmount;
@@ -749,6 +771,10 @@ export const walletService = {
     const normalized = String(rawCode || '').trim().toUpperCase();
     if (!normalized) {
       return { ok: false, message: 'Enter a redeem code.' };
+    }
+    const ownReferralCode = String(currentState.profile?.referralCode || '').trim().toUpperCase();
+    if (ownReferralCode && normalized === ownReferralCode) {
+      return { ok: false, message: 'Your own referral code cannot be redeemed on your own account.' };
     }
     const reward = PROMO_CATALOG[normalized];
     if (!reward) {

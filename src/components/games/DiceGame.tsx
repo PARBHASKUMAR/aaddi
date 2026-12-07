@@ -1,10 +1,10 @@
-import React, { useMemo, useState } from 'react';
-import { Dices } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Dices, Minus, Plus } from 'lucide-react';
 import { walletService } from '../../services/walletService.js';
 import { formatRupees } from '../../types/arena';
 import { cryptoInt } from '../../utils/cryptoRng';
 import { soundFx } from '../../utils/soundFx';
-import { StakeControls } from '../StakeControls';
+import { AVIATOR_QUICK_CHIPS } from '../StakeControls';
 
 interface DiceGameProps {
   balance: number;
@@ -12,6 +12,7 @@ interface DiceGameProps {
 }
 
 type RollDirection = 'over' | 'under';
+type BetTabMode = 'bet' | 'auto';
 
 interface DiceRollResult {
   roll: number;
@@ -28,29 +29,52 @@ function rollCryptoDice(): number {
 }
 
 export const DiceGame: React.FC<DiceGameProps> = ({ balance, onGoToRefer }) => {
-  const [stake, setStake] = useState<string>('100');
+  const [betTab, setBetTab] = useState<BetTabMode>('bet');
+  const [stake, setStake] = useState<number>(100);
   const [target, setTarget] = useState<number>(50);
   const [direction, setDirection] = useState<RollDirection>('over');
+  const [autoRollsCount, setAutoRollsCount] = useState<number>(5);
+  const [autoRemaining, setAutoRemaining] = useState<number>(0);
+
   const [isRolling, setIsRolling] = useState<boolean>(false);
   const [displayRoll, setDisplayRoll] = useState<number>(50.0);
   const [lastResult, setLastResult] = useState<DiceRollResult | null>(null);
   const [recentRolls, setRecentRolls] = useState<DiceRollResult[]>([]);
   const [stakeError, setStakeError] = useState<string | null>(null);
 
+  const mountedRef = useRef(true);
+  const autoStopRef = useRef(false);
+  const nextAutoTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      autoStopRef.current = true;
+      if (nextAutoTimerRef.current !== null) window.clearTimeout(nextAutoTimerRef.current);
+    };
+  }, []);
+
   const winChance = useMemo(() => (direction === 'over' ? 100 - target : target), [direction, target]);
   const multiplier = useMemo(() => Math.round((98 / winChance) * 100) / 100, [winChance]);
-  const potentialPayout = useMemo(
-    () => Math.round((Number(stake) || 0) * multiplier * 100) / 100,
-    [stake, multiplier]
-  );
+  const potentialPayout = useMemo(() => Math.round(stake * multiplier * 100) / 100, [stake, multiplier]);
 
-  const handleRoll = () => {
-    if (isRolling) return;
+  const adjustStake = (nextVal: number) => {
+    if (isRolling || autoRemaining > 0) return;
+    soundFx.click();
+    setStakeError(null);
+    setStake(Math.max(10, Math.min(20000, Math.round(nextVal))));
+  };
+
+  const executeSingleRoll = (remainingQueue: number) => {
+    if (!mountedRef.current) return;
     setStakeError(null);
 
-    const res = walletService.placeStake(Number(stake));
+    const res = walletService.placeStake(stake);
     if (!res.ok) {
       setStakeError(res.error || 'Invalid stake');
+      setAutoRemaining(0);
+      autoStopRef.current = true;
       return;
     }
 
@@ -62,9 +86,10 @@ export const DiceGame: React.FC<DiceGameProps> = ({ balance, onGoToRefer }) => {
     const payout = won ? Math.round(res.stake * multiplier * 100) / 100 : 0;
 
     const animStart = performance.now();
-    const animDuration = 280;
+    const animDuration = 260;
 
     const animateStep = (now: number) => {
+      if (!mountedRef.current) return;
       const elapsed = now - animStart;
       if (elapsed < animDuration) {
         setDisplayRoll(cryptoInt(10001) / 100);
@@ -104,9 +129,39 @@ export const DiceGame: React.FC<DiceGameProps> = ({ balance, onGoToRefer }) => {
       setLastResult(record);
       setRecentRolls((prev) => [record, ...prev].slice(0, 12));
       setIsRolling(false);
+
+      if (remainingQueue > 0 && !autoStopRef.current) {
+        setAutoRemaining(remainingQueue);
+        nextAutoTimerRef.current = window.setTimeout(() => {
+          if (mountedRef.current && !autoStopRef.current) {
+            executeSingleRoll(remainingQueue - 1);
+          }
+        }, 280);
+      } else {
+        setAutoRemaining(0);
+      }
     };
 
     requestAnimationFrame(animateStep);
+  };
+
+  const handleRollTrigger = () => {
+    if (isRolling) return;
+    if (autoRemaining > 0) {
+      autoStopRef.current = true;
+      setAutoRemaining(0);
+      if (nextAutoTimerRef.current !== null) window.clearTimeout(nextAutoTimerRef.current);
+      return;
+    }
+
+    autoStopRef.current = false;
+    if (betTab === 'auto') {
+      const count = Math.max(1, autoRollsCount - 1);
+      setAutoRemaining(count);
+      executeSingleRoll(count);
+    } else {
+      executeSingleRoll(0);
+    }
   };
 
   const trackGradient =
@@ -114,33 +169,49 @@ export const DiceGame: React.FC<DiceGameProps> = ({ balance, onGoToRefer }) => {
       ? `linear-gradient(to right, #10b981 0%, #10b981 ${target}%, #1e293b ${target}%, #1e293b 100%)`
       : `linear-gradient(to right, #1e293b 0%, #1e293b ${target}%, #10b981 ${target}%, #10b981 100%)`;
 
+  const locked = isRolling || autoRemaining > 0;
+
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-      {/* Left: Roll Display & Target Slider */}
-      <div className="lg:col-span-7 bg-[#121826] border border-white/10 rounded-2xl p-5 sm:p-6 space-y-6">
-        <div className="space-y-2">
-          <div className="text-xs font-medium text-slate-400">Recent Dice Rolls</div>
-          {recentRolls.length === 0 ? (
-            <p className="text-xs text-slate-500">Roll the dice to track your recent outcomes here.</p>
-          ) : (
-            <div className="flex items-center gap-2 overflow-x-auto pb-1">
-              {recentRolls.map((r, i) => (
-                <span
-                  key={`${r.roll}-${i}`}
-                  className={`px-2.5 py-1 rounded-lg font-mono tabular-nums text-xs font-semibold border shrink-0 ${
-                    r.won
-                      ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
-                      : 'bg-rose-500/15 border-rose-500/35 text-rose-300'
-                  }`}
-                >
-                  {r.roll.toFixed(2)}
-                </span>
-              ))}
+    <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+      {/* Left: Identical #121826 Stage & 3-Column Telemetry Bar (Matching Mines) */}
+      <div className="lg:col-span-7 bg-[#121826] border border-white/10 rounded-2xl p-4 sm:p-6 space-y-5">
+        <div className="grid grid-cols-3 gap-3 bg-[#0B0F17] border border-white/10 rounded-xl p-3.5">
+          <div>
+            <div className="text-[11px] text-slate-400">Win Chance</div>
+            <div className="font-mono tabular-nums text-lg font-bold text-emerald-400">{winChance}%</div>
+          </div>
+          <div>
+            <div className="text-[11px] text-slate-400">Multiplier</div>
+            <div className="font-mono tabular-nums text-lg font-bold text-amber-400">{multiplier.toFixed(2)}×</div>
+          </div>
+          <div className="text-right">
+            <div className="text-[11px] text-slate-400">Target Payout</div>
+            <div className="font-mono tabular-nums text-lg font-bold text-slate-100">
+              {formatRupees(potentialPayout)}
             </div>
-          )}
+          </div>
         </div>
 
-        <div className="rounded-2xl bg-[#0B0F17] border border-white/10 p-6 text-center space-y-2">
+        {/* Recent Rolls Strip */}
+        {recentRolls.length > 0 && (
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+            {recentRolls.map((r, i) => (
+              <span
+                key={`${r.roll}-${i}`}
+                className={`px-2 py-0.5 rounded-md font-mono tabular-nums text-[11px] font-bold border shrink-0 ${
+                  r.won
+                    ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                    : 'bg-rose-500/15 border-rose-500/35 text-rose-300'
+                }`}
+              >
+                {r.roll.toFixed(2)}
+              </span>
+            ))}
+          </div>
+        )}
+
+        {/* Main Roll Outcome Card */}
+        <div className="rounded-2xl bg-[#0B0F17] border border-white/10 p-6 text-center space-y-2 shadow-inner">
           <div className="text-xs text-slate-400">
             {isRolling
               ? 'Rolling 0.00 – 100.00...'
@@ -170,7 +241,8 @@ export const DiceGame: React.FC<DiceGameProps> = ({ balance, onGoToRefer }) => {
           )}
         </div>
 
-        <div className="space-y-4">
+        {/* Target Threshold Slider */}
+        <div className="space-y-3">
           <div className="flex items-center justify-between text-xs">
             <label htmlFor="dice-target-slider" className="font-medium text-slate-300">
               Target Threshold (5 – 95)
@@ -203,7 +275,7 @@ export const DiceGame: React.FC<DiceGameProps> = ({ balance, onGoToRefer }) => {
               max={95}
               step={1}
               value={target}
-              disabled={isRolling}
+              disabled={locked}
               onChange={(e) => setTarget(Number(e.target.value))}
               style={{ background: trackGradient, borderRadius: '9999px' }}
               className="w-full h-2.5 arena-slider"
@@ -218,31 +290,136 @@ export const DiceGame: React.FC<DiceGameProps> = ({ balance, onGoToRefer }) => {
             </div>
           </div>
         </div>
-
-        <div className="grid grid-cols-3 gap-3 bg-[#0B0F17] border border-white/10 rounded-xl p-4">
-          <div>
-            <div className="text-[11px] text-slate-400">Win Chance</div>
-            <div className="font-mono tabular-nums text-lg font-bold text-slate-100">{winChance}%</div>
-          </div>
-          <div>
-            <div className="text-[11px] text-slate-400">Multiplier</div>
-            <div className="font-mono tabular-nums text-lg font-bold text-emerald-400">{multiplier.toFixed(2)}×</div>
-          </div>
-          <div className="text-right">
-            <div className="text-[11px] text-slate-400">Target Payout</div>
-            <div className="font-mono tabular-nums text-lg font-bold text-amber-400">
-              {formatRupees(potentialPayout)}
-            </div>
-          </div>
-        </div>
       </div>
 
-      {/* Right: Mode Toggle, Stake & Rules */}
-      <div className="lg:col-span-5 space-y-5">
-        <div className="bg-[#121826] border border-white/10 rounded-2xl p-5 sm:p-6 space-y-5">
-          <div className="space-y-2">
+      {/* Right: Identical Sky Aviator Betting Panel (Matches Mines & Aviator) */}
+      <div className="lg:col-span-5 space-y-4">
+        <div className="rounded-2xl bg-[#161922] border border-white/10 p-4 space-y-3.5">
+          {/* Aviator Bet | Auto Switch Header */}
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-bold text-slate-400">Dice Stake</span>
+            <div className="inline-flex rounded-full bg-[#0b0e14] border border-white/10 p-0.5">
+              {(['bet', 'auto'] as const).map((t) => (
+                <button
+                  key={t}
+                  type="button"
+                  disabled={locked}
+                  onClick={() => {
+                    soundFx.click();
+                    setBetTab(t);
+                  }}
+                  className={`h-6 px-3.5 rounded-full text-[11px] font-bold capitalize transition-colors cursor-pointer disabled:opacity-45 ${
+                    betTab === t ? 'bg-[#252a36] text-white' : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  {t}
+                </button>
+              ))}
+            </div>
+            <span className="font-mono tabular-nums text-[11px] font-bold text-emerald-400">
+              {formatRupees(balance)}
+            </span>
+          </div>
+
+          {/* Aviator Left Stepper/Chips + Right Green Bet Button */}
+          <div className="grid grid-cols-12 gap-2.5 items-stretch">
+            <div className="col-span-6 space-y-1.5">
+              <div className="h-9 rounded-full bg-[#0b0e14] border border-white/10 px-1.5 flex items-center justify-between">
+                <button
+                  type="button"
+                  disabled={locked || stake <= 10}
+                  onClick={() => adjustStake(stake - 10)}
+                  aria-label="Decrease bet amount"
+                  className="w-6 h-6 rounded-full bg-[#222734] text-white flex items-center justify-center cursor-pointer disabled:opacity-40"
+                >
+                  <Minus className="w-3 h-3" />
+                </button>
+                <span className="font-display tabular-nums text-xs font-extrabold text-white">
+                  {stake.toFixed(2)}
+                </span>
+                <button
+                  type="button"
+                  disabled={locked}
+                  onClick={() => adjustStake(stake + 10)}
+                  aria-label="Increase bet amount"
+                  className="w-6 h-6 rounded-full bg-[#222734] text-white flex items-center justify-center cursor-pointer disabled:opacity-40"
+                >
+                  <Plus className="w-3 h-3" />
+                </button>
+              </div>
+
+              <div className="grid grid-cols-2 gap-1">
+                {AVIATOR_QUICK_CHIPS.map((chip) => (
+                  <button
+                    key={chip}
+                    type="button"
+                    disabled={locked || balance < chip}
+                    onClick={() => adjustStake(chip)}
+                    className={`h-6 rounded-full font-display tabular-nums text-[11px] font-bold transition-colors cursor-pointer disabled:opacity-40 ${
+                      stake === chip
+                        ? 'bg-emerald-500/25 text-emerald-300 border border-emerald-500/40'
+                        : 'bg-[#0b0e14] text-slate-300 border border-white/10 hover:border-white/25'
+                    }`}
+                  >
+                    {chip.toLocaleString('en-IN')}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="col-span-6 flex">
+              {autoRemaining > 0 ? (
+                <button
+                  type="button"
+                  onClick={handleRollTrigger}
+                  className="w-full rounded-2xl bg-rose-500 hover:bg-rose-400 text-white font-display font-black text-sm leading-tight flex flex-col items-center justify-center transition-colors cursor-pointer"
+                >
+                  <span className="text-xs uppercase">Stop Auto</span>
+                  <span className="tabular-nums text-[11px]">{autoRemaining} left</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={isRolling}
+                  onClick={handleRollTrigger}
+                  className="w-full rounded-2xl bg-[#28a745] hover:bg-[#22c55e] text-white font-display font-black text-sm leading-tight flex flex-col items-center justify-center transition-colors active:scale-[0.98] disabled:opacity-50 cursor-pointer shadow-sm"
+                >
+                  <span className="flex items-center gap-1 text-xs uppercase">
+                    <Dices className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>{isRolling ? 'Rolling' : betTab === 'auto' ? `Auto (${autoRollsCount})` : 'Bet & Roll'}</span>
+                  </span>
+                  <span className="tabular-nums">{formatRupees(stake)}</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Auto Roll Count Row when Auto Tab is Selected */}
+          {betTab === 'auto' && (
+            <div className="flex items-center justify-between gap-2 pt-2 border-t border-white/10 text-xs">
+              <label htmlFor="dice-auto-rolls" className="text-slate-300 font-semibold">
+                Auto Rolls
+              </label>
+              <select
+                id="dice-auto-rolls"
+                disabled={locked}
+                value={autoRollsCount}
+                onChange={(e) => setAutoRollsCount(Number(e.target.value))}
+                className="h-7 px-2.5 rounded-lg bg-[#0b0e14] border border-white/10 font-mono text-xs text-white"
+              >
+                {[3, 5, 10, 20].map((n) => (
+                  <option key={n} value={n}>
+                    {n} Rolls
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          {/* Direction Selector */}
+          <div className="space-y-2 pt-2 border-t border-white/10">
             <div className="text-xs font-medium text-slate-300">Direction</div>
-            <div className="grid grid-cols-2 gap-2 p-1 bg-[#0B0F17] border border-white/10 rounded-xl">
+            <div className="grid grid-cols-2 gap-1.5 p-1 bg-[#0B0F17] border border-white/10 rounded-xl">
               {(
                 [
                   { id: 'over', label: `Roll Over ${target}` },
@@ -252,15 +429,13 @@ export const DiceGame: React.FC<DiceGameProps> = ({ balance, onGoToRefer }) => {
                 <button
                   key={opt.id}
                   type="button"
-                  disabled={isRolling}
+                  disabled={locked}
                   onClick={() => {
                     soundFx.click();
                     setDirection(opt.id);
                   }}
-                  className={`h-10 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-                    direction === opt.id
-                      ? 'bg-emerald-500 text-slate-950'
-                      : 'text-slate-300 hover:text-white'
+                  className={`h-8 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap disabled:opacity-45 ${
+                    direction === opt.id ? 'bg-emerald-500 text-slate-950' : 'text-slate-300 hover:text-white'
                   }`}
                 >
                   {opt.label}
@@ -269,27 +444,16 @@ export const DiceGame: React.FC<DiceGameProps> = ({ balance, onGoToRefer }) => {
             </div>
           </div>
 
-          <StakeControls
-            stake={stake}
-            onStakeChange={setStake}
-            balance={balance}
-            disabled={isRolling}
-            error={stakeError}
-            onGoToRefer={onGoToRefer}
-          />
-
-          <button
-            type="button"
-            disabled={isRolling}
-            onClick={handleRoll}
-            className="w-full h-14 rounded-2xl bg-[#28a745] hover:bg-[#22c55e] text-white font-display font-black text-sm uppercase leading-tight flex flex-col items-center justify-center transition-colors active:scale-[0.99] disabled:opacity-50 cursor-pointer shadow-sm"
-          >
-            <span className="flex items-center gap-1.5">
-              <Dices className="w-4 h-4" aria-hidden="true" />
-              <span>{isRolling ? 'Rolling...' : `Bet & Roll (${multiplier.toFixed(2)}×)`}</span>
-            </span>
-            <span className="tabular-nums text-xs opacity-95">{formatRupees(Number(stake) || 0)}</span>
-          </button>
+          {stakeError && (
+            <div className="text-[11px] text-rose-400 flex items-center justify-between gap-2">
+              <span>{stakeError}</span>
+              {onGoToRefer && (
+                <button type="button" onClick={onGoToRefer} className="underline font-bold cursor-pointer">
+                  Get Bonus
+                </button>
+              )}
+            </div>
+          )}
         </div>
       </div>
     </div>
